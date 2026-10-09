@@ -48,6 +48,12 @@
 
       h1 { margin: 18px 0 8px; font-size: 28px; }
       aside p { margin: 0; color: #d9e4ff; line-height: 1.55; }
+      .nav-actions { display: grid; gap: 9px; margin-top: 24px; }
+      .nav-actions button { text-align: left; padding: 11px 13px; border: 1px solid rgba(255,255,255,.25); border-radius: 10px; color: white; background: rgba(255,255,255,.12); }
+      .nav-actions button[aria-pressed="true"] { background: rgba(255,255,255,.28); font-weight: 700; }
+      .nav-actions button:disabled { opacity: .5; cursor: not-allowed; }
+      #automations-view { display: none; padding: 24px 2px; }
+      #automations-view .empty { text-align: left; }
       .identity { margin-top: 32px; padding-top: 22px; border-top: 1px solid rgba(255,255,255,.2); }
       .identity strong, .identity span { display: block; }
       .identity span { margin-top: 4px; color: #d9e4ff; overflow-wrap: anywhere; }
@@ -157,6 +163,11 @@
         <div class="mark">IAM</div>
         <h1>IAM Analytics Agent</h1>
         <p>Explore IAM evidence, prepare reports, and share them by email after reviewing the draft. IAM data stays read-only.</p>
+        <nav class="nav-actions" aria-label="Workspace">
+          <button type="button" id="chat-tab" aria-pressed="true">Chat</button>
+          <button type="button" id="new-chat" disabled>+ New chat</button>
+          <button type="button" id="automations-tab" aria-pressed="false">Automations · Coming soon</button>
+        </nav>
         <div class="identity">
           <strong>Signed-in identity</strong>
           <span id="identity">Not signed in</span>
@@ -180,6 +191,12 @@
           </div>
         </section>
 
+        <section id="automations-view" aria-label="Automations">
+          <div class="empty">
+            <h3>Scheduled IAM automations are being developed</h3>
+            <p>This release does not schedule jobs or send emails automatically. Existing email sending still requires your explicit review and confirmation.</p>
+          </div>
+        </section>
         <form id="composer" class="composer">
           <input id="prompt" type="text" maxlength="2000" autocomplete="off" placeholder="Ask anything about the IAM analytics data…" disabled>
           <button id="send" class="button" type="submit" disabled>Send</button>
@@ -200,6 +217,33 @@
       }
 
       const messages = document.getElementById("messages");
+      const composer = document.getElementById("composer");
+      const chatTab = document.getElementById("chat-tab");
+      const automationTab = document.getElementById("automations-tab");
+      const automationView = document.getElementById("automations-view");
+      const newChat = document.getElementById("new-chat");
+      function showView(view) {
+        const isChat = view === "chat";
+        messages.style.display = isChat ? "flex" : "none";
+        composer.style.display = isChat ? "flex" : "none";
+        automationView.style.display = isChat ? "none" : "block";
+        chatTab.setAttribute("aria-pressed", String(isChat));
+        automationTab.setAttribute("aria-pressed", String(!isChat));
+      }
+      chatTab.addEventListener("click", () => showView("chat"));
+      automationTab.addEventListener("click", () => showView("automations"));
+      newChat.addEventListener("click", () => {
+        if (busy || !credential) return;
+        conversationId = crypto.randomUUID();
+        sessionStorage.setItem("iam-conversation-id", conversationId);
+        messages.replaceChildren();
+        const intro = document.createElement("div");
+        intro.className = "empty";
+        intro.textContent = "New conversation. Ask an IAM question to begin.";
+        messages.appendChild(intro);
+        showView("chat");
+        promptInput.focus();
+      });
       const empty = document.getElementById("empty");
       const promptInput = document.getElementById("prompt");
       const sendButton = document.getElementById("send");
@@ -315,6 +359,7 @@
         busy = value;
         promptInput.disabled = value || !credential;
         sendButton.disabled = value || !credential;
+        newChat.disabled = value || !credential;
         document.querySelectorAll(".suggestion").forEach(button => {
           button.disabled = value || !credential;
         });
@@ -513,8 +558,11 @@
         signout.style.display = "inline-block";
         promptInput.disabled = false;
         sendButton.disabled = false;
-        empty.querySelector("h3").textContent = "Ready for IAM questions";
-        empty.querySelector("p").textContent = "Try: Which users are riskiest, and why?";
+        newChat.disabled = false;
+        if (empty?.isConnected) {
+          empty.querySelector("h3").textContent = "Ready for IAM questions";
+          empty.querySelector("p").textContent = "Try: Which users are riskiest, and why?";
+        }
         promptInput.focus();
       };
 
