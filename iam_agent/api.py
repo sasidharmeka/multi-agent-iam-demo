@@ -26,6 +26,7 @@ from iam_agent.authorization import AuthorizationError, AuthorizationService, Id
 from iam_agent.chat import GoogleChatHandler
 from iam_agent.config import Settings, get_settings
 from iam_agent.conversation import ConversationStore
+from iam_agent.firestore_conversation import FirestoreConversationStore
 from iam_agent.conversation_actions import ConversationActions
 from iam_agent.email_service import EmailError, EmailService
 from iam_agent.gemini import GeminiClient
@@ -114,10 +115,14 @@ def build_container(settings: Settings | None = None) -> Container:
     report_store = ReportStore()
     report_service = ReportService(report_store)
     email_service = EmailService(report_store)
-    conversations = ConversationStore(
-        max_sessions=settings.conversation_max_sessions,
-        max_turns=settings.conversation_max_turns,
-    )
+    store_type = FirestoreConversationStore if settings.firestore_conversations_enabled else ConversationStore
+    store_options = {
+        "max_sessions": settings.conversation_max_sessions,
+        "max_turns": settings.conversation_max_turns,
+    }
+    if settings.firestore_conversations_enabled:
+        store_options["project"] = settings.google_cloud_project
+    conversations = store_type(**store_options)
     actions = ConversationActions(
         resolver=ActionResolver(gemini), author=ReportAuthor(gemini), results=ResultStore(),
         reports=report_service, emails=email_service, conversations=conversations,
