@@ -139,6 +139,16 @@ jobs:
             --project="${GCP_PROJECT_ID}" \
             --format='value(email)'
 
+      - name: Check workspace setup before changing the live service
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! gcloud scheduler jobs list --project="${GCP_PROJECT_ID}" \
+              --location="${GCP_REGION}" --limit=1 --format='value(name)' >/dev/null; then
+            echo "::error::Run scripts/setup_workspace.sh as a project administrator before deploying. The live service has not been changed."
+            exit 1
+          fi
+
       - name: Deploy Cloud Run revision
         shell: bash
         run: |
