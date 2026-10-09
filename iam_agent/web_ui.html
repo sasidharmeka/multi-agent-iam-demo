@@ -167,7 +167,7 @@
         <label>Name<input id="automation-name" maxlength="100" placeholder="Daily identity risk review" required></label>
         <label>What should the agent analyse?<textarea id="automation-prompt" maxlength="2000" placeholder="Summarise the riskiest users and explain the strongest risk signals." required></textarea></label>
         <div class="form-row"><label>Frequency<select id="automation-frequency" aria-label="Frequency"><option value="daily">Every day</option><option value="weekly">Every week</option><option value="hourly">Every hour</option></select></label><label id="time-field">Time<input id="automation-time" type="time" value="09:00" required></label></div>
-        <div class="form-row"><label>Time zone<input id="automation-timezone" value="Asia/Kolkata" required list="timezones"><datalist id="timezones"><option value="Asia/Kolkata"><option value="UTC"><option value="America/New_York"><option value="Europe/London"></datalist></label><label id="weekday-field" hidden>Day<select id="automation-weekday" aria-label="Day"><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select></label></div>
+        <div class="form-row"><label>Time zone<input id="automation-timezone" value="Asia/Kolkata" required list="timezones" placeholder="Type a city or region" autocomplete="off" aria-describedby="timezone-help"><datalist id="timezones"></datalist><span id="timezone-help" class="hint">Type a city or region to filter worldwide time zones.</span></label><label id="weekday-field" hidden>Day<select id="automation-weekday" aria-label="Day"><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select></label></div>
         <fieldset id="automation-email-fields" hidden>
           <legend>Email draft</legend>
           <p class="hint">Each run refreshes the analysis and attachments, then prepares a draft here for you to review and send.</p>
@@ -673,6 +673,37 @@
         document.getElementById("weekday-field").hidden = frequency !== "weekly";
       }
       document.getElementById("automation-frequency").addEventListener("change", scheduleFields);
+      function localTimeZone() {
+        const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
+        return zone === "Asia/Calcutta" ? "Asia/Kolkata" : zone;
+      }
+      function populateTimeZones() {
+        const common = [
+          "UTC", "Asia/Kolkata", "Asia/Dubai", "Asia/Singapore", "Asia/Tokyo",
+          "Asia/Shanghai", "Asia/Hong_Kong", "Asia/Seoul", "Asia/Bangkok",
+          "Asia/Kathmandu", "Asia/Dhaka", "Asia/Colombo", "Asia/Karachi",
+          "Asia/Jakarta", "Asia/Manila", "Asia/Riyadh", "Asia/Jerusalem",
+          "Europe/London", "Europe/Paris", "Europe/Berlin", "Europe/Rome",
+          "Europe/Madrid", "Europe/Zurich", "Europe/Istanbul",
+          "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles",
+          "America/Phoenix", "America/Anchorage", "America/Toronto", "America/Vancouver",
+          "America/Mexico_City", "America/Sao_Paulo", "America/Bogota",
+          "Africa/Johannesburg", "Africa/Cairo", "Africa/Lagos", "Africa/Nairobi",
+          "Australia/Sydney", "Australia/Melbourne", "Australia/Brisbane",
+          "Australia/Adelaide", "Australia/Perth", "Pacific/Auckland", "Pacific/Honolulu",
+        ];
+        let worldwide = [];
+        try { worldwide = Intl.supportedValuesOf("timeZone"); } catch {}
+        const zones = [...new Set([localTimeZone(), ...common, ...worldwide])];
+        const list = document.getElementById("timezones");
+        for (const zone of zones.sort()) {
+          const option = document.createElement("option");
+          option.value = zone;
+          option.label = zone.replaceAll("_", " ");
+          list.appendChild(option);
+        }
+      }
+      populateTimeZones();
       let automationEmail = null;
       function emailAutomationButton(getDraft) {
         const button = element("button", "Create automation", "button secondary");
@@ -685,7 +716,7 @@
           editAutomation({
             name: (draft.subject || "Scheduled email draft").slice(0,100),
             prompt: draft.source_question || "Prepare an updated analysis for: " + (draft.subject || "Identity risk review"),
-            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata",
+            timezone: localTimeZone(),
             email_template: {recipient:draft.recipient || "", subject:draft.subject || "Identity risk review", body:draft.body || "Summarise the latest analysis.", formats},
           });
         });
@@ -694,7 +725,7 @@
       function editAutomation(item = null) {
         editingAutomation = item?.id || "";
         document.getElementById("automation-dialog-title").textContent = item?.id ? "Edit automation" : "Create automation";
-        for (const [field, fallback] of Object.entries({name:"",prompt:"",frequency:"daily",time:"09:00",timezone:"Asia/Kolkata",weekday:0})) document.getElementById("automation-" + field).value = item?.[field] ?? fallback;
+        for (const [field, fallback] of Object.entries({name:"",prompt:"",frequency:"daily",time:"09:00",timezone:localTimeZone(),weekday:0})) document.getElementById("automation-" + field).value = item?.[field] ?? fallback;
         document.getElementById("automation-enabled").checked = item?.enabled ?? true;
         document.getElementById("automation-error").textContent = "";
         automationEmail = item?.email_template ? {...item.email_template} : null;
