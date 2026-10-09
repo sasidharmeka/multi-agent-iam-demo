@@ -115,7 +115,11 @@ def build_container(settings: Settings | None = None) -> Container:
     report_store = ReportStore()
     report_service = ReportService(report_store)
     email_service = EmailService(report_store)
-    store_type = FirestoreConversationStore if settings.firestore_conversations_enabled else ConversationStore
+    store_type = (
+        FirestoreConversationStore
+        if settings.firestore_conversations_enabled
+        else ConversationStore
+    )
     store_options = {
         "max_sessions": settings.conversation_max_sessions,
         "max_turns": settings.conversation_max_turns,
