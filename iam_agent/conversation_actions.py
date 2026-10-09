@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from iam_agent.actions import ActionResolver, ReportAuthor
+from iam_agent.actions import NO_ATTACHMENTS, ActionResolver, ReportAuthor, wants_attachment
 from iam_agent.conversation import ConversationStore
 from iam_agent.email_service import EmailError, EmailService
 from iam_agent.errors import DependencyError, ModelOutputError
@@ -128,10 +128,14 @@ class ConversationActions:
     async def _email(self, owner, key, question, source, snapshots, decision):
         available = [report for result in snapshots for report in result.reports]
         selected = list(decision.attachment_ids)
+        omit_attachments = bool(NO_ATTACHMENTS.search(question))
+        requested = decision.attachment_requested or wants_attachment(question)
+        if omit_attachments:
+            selected = []
         previous = bool(re.search(
             r"\b(previous|earlier|already|produced|gave)\b", question, re.I,
         ))
-        for report_format in decision.formats:
+        for report_format in ([] if omit_attachments else decision.formats):
             matching = [r for r in available if r.format == report_format]
             if matching and previous:
                 selected.append(matching[-1].report_id)
@@ -148,7 +152,7 @@ class ConversationActions:
                     generated, failures = await self.render(
                         owner, key, source, [report_format], question,
                     )
-                    if failures:
+                    if failures or not generated:
                         raise EmailError(
                             "The requested attachment could not be generated. Please try again.",
                         )
@@ -158,23 +162,48 @@ class ConversationActions:
                 raise EmailError(
                     "Please run an analysis or generate the requested attachment first.",
                 )
-        if re.search(r"\battach\b", question, re.I) and not selected:
-            if source and source.reports:
+        if requested and not omit_attachments and not selected:
+            if previous:
+                if not available:
+                    raise EmailError(
+                        "I couldn't find that previous file. Generate it again, then ask me "
+                        "to attach it. Nothing has been sent.",
+                    )
+                report = available[-1]
+                selected = [report.report_id]
+                source = next(r for r in reversed(snapshots) if report in r.reports)
+            elif source and source.reports:
                 selected = [source.reports[-1].report_id]
+            elif source:
+                generated, failures = await self.render(
+                    owner, key, source, [ReportFormat.WORD], question,
+                )
+                if failures or not generated:
+                    raise EmailError(
+                        "The requested document could not be generated. Please try again.",
+                    )
+                available.extend(generated)
+                selected = [r.report_id for r in generated]
             else:
                 raise EmailError(
-                    "Which file should I attach? Generate a report first so I can use "
-                    "its exact contents.",
+                    "I don't have the analysis or document for that attachment. Please run "
+                    "the analysis or regenerate the report first, then ask me to draft the "
+                    "email with it attached. Nothing has been sent.",
                 )
         content = await self.author.email(source, question)
         draft = await self.emails.create(
             owner=owner, conversation_key=key, content=content, recipient=decision.recipient,
             available=available, selected_ids=selected,
         )
+        attachment_summary = (
+            f" with {len(draft['attachment_ids'])} selected attachment(s)" if selected else ""
+        )
         response = self.reply(
-            "I've prepared an email draft. Enter the recipient's email address, check the "
+            f"I've prepared an email draft{attachment_summary}. "
+            "Enter the recipient's email address, check the "
             "message and attachments, then choose Preview email. Nothing has been sent.",
             question, source,
         )
         response.email_draft = draft
         return response
+

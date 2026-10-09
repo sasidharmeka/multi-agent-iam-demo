@@ -51,6 +51,7 @@ class ConversationAction(BaseModel):
     resolved_question: str = ""
     formats: list[ReportFormat] = Field(default_factory=list)
     attachment_ids: list[str] = Field(default_factory=list, max_length=8)
+    attachment_requested: bool = False
     recipient: str = ""
     clarification: str = ""
 
@@ -270,3 +271,4 @@ class ChatWorkflowResult(BaseModel):
     result_id: str = ""
     report_document: ReportDocument | None = None
     email_draft: dict[str, Any] | None = None
+

@@ -19,6 +19,22 @@ from iam_agent.reporting import requested_report_formats
 
 EMAIL = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 REFER_BACK = re.compile(r"\b(this|that|these|those|previous|earlier|above|same|it|them)\b", re.I)
+NO_ATTACHMENTS = re.compile(
+    r"\b(?:without|no)\s+(?:any\s+)?attachments?\b|"
+    r"\b(?:do not|don't|dont)\s+attach\b", re.I,
+)
+ATTACHMENT_REQUEST = re.compile(
+    r"\b(?:attach(?:ed|ing|ment|ments)?|attatch|attcach|atach|attch)\b|"
+    r"\b(?:with|include|including|enclose|enclosing|add)\b[^.!?\n]{0,60}"
+    r"\b(?:documents?|reports?|files?|sheets?|pdf|docx|excel|xlsx|pptx)\b",
+    re.I,
+)
+
+
+def wants_attachment(question: str) -> bool:
+    return bool(ATTACHMENT_REQUEST.search(question) and not NO_ATTACHMENTS.search(question))
+
+
 MAIL_REQUEST = re.compile(
     r"\b(?:email|e-mail|gmail)\s+(?:this|that|it|them|the|a|an|to)\b|"
     r"\b(?:write|draft|compose|prepare|send)\b.*\b(?:email|e-mail|gmail|mail)\b|"
@@ -55,6 +71,7 @@ class ActionResolver:
             return ConversationAction(
                 action="email", source_result_id=last.result_id if last else "",
                 formats=formats, recipient=recipient.group(0) if recipient else "",
+                attachment_requested=wants_attachment(question),
                 resolved_question=question,
             )
         refer_back = bool(REFER_BACK.search(question))
@@ -104,7 +121,11 @@ class ActionResolver:
                     "Resolve this/it/previous using the anchor and history. Download requests "
                     "export existing results; excessive downloads as an IAM event are analysis. "
                     "Choose only existing source_result_id and attachment_ids. A named previous "
-                    "file must refer to an actual report. Formats: csv, xlsx, pdf, docx, pptx. "
+                    "file must refer to an actual report, selected by its attachment_ids. "
+                    "Set attachment_requested "
+                    "when the user wants a file enclosed, even without specifying its format. "
+                    "Do not set it for an email-only request or a request without attachments. "
+                    "Formats: csv, xlsx, pdf, docx, pptx. "
                     "Default a requested download to xlsx, a detailed written report to docx, "
                     "and a presentation to pptx. New reports without matching saved evidence "
                     "use analyze with formats; reports of existing evidence use export. "
@@ -180,3 +201,4 @@ class ReportAuthor:
             }),
             response_model=EmailContent,
         )
+

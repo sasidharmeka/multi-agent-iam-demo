@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+from dataclasses import replace
 
 import pytest
 from openpyxl import load_workbook
@@ -224,3 +225,109 @@ async def test_rewritten_question_cannot_replace_original_validation_request(tmp
     )
     assert mcp.retrieval_question == original
     assert mcp.validation_question == original
+
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message", [
+    "Draft an email and attach the document regarding the same",
+    "Draft an email and attcach the document regarding the same",
+    "Draft an email with the document attached",
+    "Prepare an email including the report",
+    "Write an email with the document regarding the same",
+])
+async def test_email_attachment_wording_selects_actual_file_through_preview(message):
+    actions, _ = build_actions()
+    result = sample_result()
+    await actions.results.save(OWNER, KEY, result)
+    _, _, exported = await ask(actions, "Export this as PDF")
+    _, _, response = await ask(actions, message)
+    draft = response.email_draft
+    assert draft["attachment_ids"] == [exported.reports[0].report_id]
+    preview = await actions.emails.preview(
+        draft_id=draft["draft_id"], owner=OWNER, recipient="reviewer@example.com",
+        subject=draft["subject"], body=draft["body"], attachment_ids=draft["attachment_ids"],
+    )
+    assert len(preview["attachments"]) == 1
+    assert preview["attachments"][0]["filename"].endswith(".pdf")
+    assert preview["attachments"][0]["size_bytes"] > 0
+
+
+@pytest.mark.asyncio
+async def test_email_generates_document_from_same_analysis_when_no_file_exists():
+    actions, _ = build_actions()
+    result = sample_result()
+    await actions.results.save(OWNER, KEY, result)
+    _, _, response = await ask(actions, "Draft an email and attach a document about the same")
+    draft = response.email_draft
+    assert len(draft["attachment_ids"]) == 1
+    report = draft["available_attachments"][0]
+    assert report["format"] == "docx"
+    assert report["report_id"] == draft["attachment_ids"][0]
+    artifact = await actions.reports.store.get(report["report_id"], OWNER)
+    from docx import Document
+    document = Document(io.BytesIO(artifact.content))
+    assert "91" in " ".join(p.text for p in document.paragraphs)
+
+
+@pytest.mark.asyncio
+async def test_generic_previous_document_uses_earlier_report():
+    actions, model = build_actions()
+    first = sample_result()
+    await actions.results.save(OWNER, KEY, first)
+    _, _, exported = await ask(actions, "Export this as PDF")
+    second = sample_result()
+    second.answer.answer = "An unrelated analysis"
+    await actions.results.save(OWNER, KEY, second)
+    _, _, response = await ask(actions, "Draft an email with the previous document")
+    assert response.email_draft["attachment_ids"] == [exported.reports[0].report_id]
+    assert model.prompts[-1]["analysis"]["answer"] == first.answer.answer
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_analysis,message", [
+    (False, "Draft an email with the document regarding the same"),
+    (True, "Draft an email with the previous document"),
+])
+async def test_missing_attachment_context_clarifies_instead_of_empty_draft(has_analysis, message):
+    actions, _ = build_actions()
+    if has_analysis:
+        await actions.results.save(OWNER, KEY, sample_result())
+    _, _, response = await ask(actions, message)
+    assert response.email_draft is None
+    assert "Nothing has been sent" in response.answer.answer
+
+
+@pytest.mark.asyncio
+async def test_expired_document_does_not_silently_become_empty_draft():
+    actions, _ = build_actions()
+    await actions.results.save(OWNER, KEY, sample_result())
+    _, _, exported = await ask(actions, "Export this as PDF")
+    report_id = exported.reports[0].report_id
+    stored = actions.reports.store._reports[report_id]
+    actions.reports.store._reports[report_id] = replace(stored, expires_at=0)
+    _, _, response = await ask(actions, "Draft an email with the document")
+    assert response.email_draft is None
+    assert "expired" in response.answer.answer
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message", [
+    "Draft an email about this", "Draft an email without attachments",
+    "Draft an email about this PDF, don't attach it",
+])
+async def test_email_only_requests_remain_attachment_free(message):
+    actions, _ = build_actions()
+    await actions.results.save(OWNER, KEY, sample_result())
+    await ask(actions, "Export this as PDF")
+    _, _, response = await ask(actions, message)
+    assert response.email_draft["attachment_ids"] == []
+
+
+@pytest.mark.asyncio
+async def test_semantic_attachment_intent_without_keyword_generates_document():
+    actions, model = build_actions()
+    await actions.results.save(OWNER, KEY, sample_result())
+    model.decision = ConversationAction(action="email", attachment_requested=True)
+    _, _, response = await ask(actions, "Package this up in a note for my manager")
+    assert len(response.email_draft["attachment_ids"]) == 1
