@@ -6,7 +6,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from datetime import datetime, timezone
+from datetime import datetime
+
 from google.cloud import firestore
 
 from iam_agent.models import ConversationTurn
@@ -48,7 +49,12 @@ class FirestoreConversationStore:
         data = snapshot.to_dict() or {}
         if data.get("principal") != principal:
             raise PermissionError("Conversation owner mismatch")
-        docs = ref.collection("turns").order_by("created_at", direction=firestore.Query.DESCENDING).limit(self.max_turns).stream()
+        docs = (
+            ref.collection("turns")
+            .order_by("created_at", direction=firestore.Query.DESCENDING)
+            .limit(self.max_turns)
+            .stream()
+        )
         turns = [ConversationTurn.model_validate(d.to_dict()["turn"]) for d in docs]
         return list(reversed(turns))
 
@@ -59,19 +65,26 @@ class FirestoreConversationStore:
         principal, conversation, ref = self._refs(key)
         # A new auto-ID ensures concurrent writes cannot overwrite each other.
         batch = self.client.batch()
-        batch.set(ref, {
-            "principal": principal,
-            "conversation_key": conversation,
-            "updated_at": firestore.SERVER_TIMESTAMP,
-            "title": turn.user_message[:100],
-        }, merge=True)
+        batch.set(
+            ref,
+            {
+                "principal": principal,
+                "conversation_key": conversation,
+                "updated_at": firestore.SERVER_TIMESTAMP,
+                "title": turn.user_message[:100],
+            },
+            merge=True,
+        )
         doc = ref.collection("turns").document()
-        batch.set(doc, {
-            "created_at": firestore.SERVER_TIMESTAMP,
-            "turn": turn.model_dump(mode="json"),
-            "domains": [str(d) for d in turn.domains],
-            "entities": turn.entities[:30],
-        })
+        batch.set(
+            doc,
+            {
+                "created_at": firestore.SERVER_TIMESTAMP,
+                "turn": turn.model_dump(mode="json"),
+                "domains": [str(d) for d in turn.domains],
+                "entities": turn.entities[:30],
+            },
+        )
         batch.commit()
 
     async def list_conversations(self, principal: str, *, limit: int = 50) -> list[dict]:
@@ -80,13 +93,24 @@ class FirestoreConversationStore:
     def _list_sync(self, principal: str, limit: int) -> list[dict]:
         owner = self.client.collection("iam_conversation_owners").document(_digest(principal))
         result = []
-        for doc in owner.collection("conversations").order_by("updated_at", direction=firestore.Query.DESCENDING).limit(min(limit, 100)).stream():
+        docs = (
+            owner.collection("conversations")
+            .order_by("updated_at", direction=firestore.Query.DESCENDING)
+            .limit(min(limit, 100))
+            .stream()
+        )
+        for doc in docs:
             data = doc.to_dict() or {}
             if data.get("principal") != principal:
                 continue
-            result.append({
-                "conversation_key": data.get("conversation_key", ""),
-                "title": data.get("title", "Conversation"),
-                "updated_at": data["updated_at"].isoformat() if isinstance(data.get("updated_at"), datetime) else None,
-            })
+            updated_at = data.get("updated_at")
+            result.append(
+                {
+                    "conversation_key": data.get("conversation_key", ""),
+                    "title": data.get("title", "Conversation"),
+                    "updated_at": (
+                        updated_at.isoformat() if isinstance(updated_at, datetime) else None
+                    ),
+                }
+            )
         return result
