@@ -81,7 +81,11 @@ class WorkspaceStore:
         answer = {k: response[k] for k in ("text", "reports", "error") if k in response}
         if response.get("email_draft"):
             draft = response["email_draft"]
-            answer["saved_draft"] = {k: draft.get(k, "") for k in ("recipient", "subject", "body")}
+            answer["saved_draft"] = {
+                k: draft.get(k, "") for k in ("recipient", "subject", "body", "source_question")
+            }
+            for field in ("available_attachments", "attachment_ids"):
+                answer["saved_draft"][field] = copy.deepcopy(draft.get(field, []))
         exchange = {"id": uuid4().hex, "created_at": time.time(),
                     "question": question, "answer": answer}
         if self.persistent:

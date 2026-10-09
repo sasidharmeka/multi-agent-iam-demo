@@ -127,6 +127,7 @@ class BrowserWorkflow(unittest.TestCase):
                 payload = {
                     "text": "Draft ready. Enter a recipient and preview.", "email_draft": {
                         "draft_id": "fixture-draft", "recipient": "",
+                        "source_question": "Which users are riskiest?",
                         "subject": "Identity risk review",
                         "body": "Please review the historical risk analysis in the spreadsheet.",
                         "available_attachments": [REPORT],
@@ -263,6 +264,46 @@ class BrowserWorkflow(unittest.TestCase):
         self.assertFalse(self.page_errors)
 
 
+    def test_email_draft_opens_prefilled_automation_without_sending(self):
+        self.ask("Draft an email with the previous Excel")
+        self.page.get_by_label("To — who should receive this?").fill("reviewer@example.com")
+        self.page.get_by_label("Subject", exact=True).fill("Leadership review")
+        self.page.get_by_label("Message", exact=True).fill("Summarise the latest risk evidence.")
+        self.page.locator(".mail-panel").get_by_role("button", name="Create automation").click()
+        expect(self.page.locator("#automations-view")).to_be_visible()
+        expect(self.page.get_by_role("heading", name="Create automation", exact=True)).to_be_visible()
+        expect(self.page.locator("#automation-name")).to_have_value("Leadership review")
+        expect(self.page.locator("#automation-prompt")).to_have_value("Which users are riskiest?")
+        expect(self.page.locator("#automation-recipient")).to_have_value("reviewer@example.com")
+        expect(self.page.locator("#automation-body")).to_have_value("Summarise the latest risk evidence.")
+        expect(self.page.locator("#automation-frequency")).to_have_value("daily")
+        expect(self.page.locator("#automation-time")).to_have_value("09:00")
+        expect(self.page.locator("#automation-attachments")).to_contain_text("XLSX")
+        self.page.get_by_role("button", name="Save automation", exact=True).click()
+        expect(self.page.get_by_role("heading", name="Leadership review", exact=True)).to_be_visible()
+        item = list(self.automations.values())[0]
+        self.assertEqual(item["email_template"]["formats"], ["xlsx"])
+        self.assertEqual(item["email_template"]["subject"], "Leadership review")
+        self.assertFalse(any(url.endswith("/send") for url, _ in self.requests))
+        self.page.get_by_role("button", name="Edit", exact=True).click()
+        expect(self.page.locator("#automation-recipient")).to_have_value("reviewer@example.com")
+        self.page.get_by_role("button", name="Cancel", exact=True).click()
+        self.assertFalse(self.page_errors)
+        self.snapshot("email-automation-prefill")
+
+    def test_review_create_automation_preserves_deselected_attachments_and_cancel(self):
+        self.ask("Draft an email with the previous Excel")
+        self.page.get_by_label("To — who should receive this?").fill("reviewer@example.com")
+        self.page.get_by_label("identity-risk.xlsx").uncheck()
+        self.page.get_by_role("button", name="Preview email").click()
+        self.page.locator(".mail-panel").get_by_role("button", name="Create automation").click()
+        expect(self.page.locator("#automation-attachments")).to_have_text("No attachments selected.")
+        expect(self.page.locator("#automation-prompt")).to_have_value("Which users are riskiest?")
+        self.page.get_by_role("button", name="Cancel", exact=True).click()
+        self.assertFalse(self.automations)
+        self.assertFalse(any(url.endswith("/send") for url, _ in self.requests))
+        self.assertFalse(self.page_errors)
+
+
 if __name__ == "__main__":
     unittest.main()
-

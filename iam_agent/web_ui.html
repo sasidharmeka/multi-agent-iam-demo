@@ -99,6 +99,8 @@
       dialog label { display:block; font-size:12px; color:#c0cdc4; margin-top:18px; }
       dialog input:not([type=checkbox]),dialog textarea,dialog select { display:block; width:100%; margin-top:8px; }
       dialog textarea { min-height:115px; resize:vertical; line-height:1.6; }
+      #automation-email-fields { margin:20px 0 0; padding:16px; border:1px solid var(--line); border-radius:12px; }
+      #automation-email-fields legend { color:var(--brand); padding:0 7px; font-size:13px; }
       .form-row { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
       .dialog-actions { display:flex; justify-content:flex-end; gap:9px; margin-top:24px; }
       .form-error { color:var(--danger); font-size:13px; }
@@ -166,6 +168,14 @@
         <label>What should the agent analyse?<textarea id="automation-prompt" maxlength="2000" placeholder="Summarise the riskiest users and explain the strongest risk signals." required></textarea></label>
         <div class="form-row"><label>Frequency<select id="automation-frequency" aria-label="Frequency"><option value="daily">Every day</option><option value="weekly">Every week</option><option value="hourly">Every hour</option></select></label><label id="time-field">Time<input id="automation-time" type="time" value="09:00" required></label></div>
         <div class="form-row"><label>Time zone<input id="automation-timezone" value="Asia/Kolkata" required list="timezones"><datalist id="timezones"><option value="Asia/Kolkata"><option value="UTC"><option value="America/New_York"><option value="Europe/London"></datalist></label><label id="weekday-field" hidden>Day<select id="automation-weekday" aria-label="Day"><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select></label></div>
+        <fieldset id="automation-email-fields" hidden>
+          <legend>Email draft</legend>
+          <p class="hint">Each run refreshes the analysis and attachments, then prepares a draft here for you to review and send.</p>
+          <label>Recipient<input id="automation-recipient" type="email" maxlength="254" placeholder="Add now or when reviewing the draft"></label>
+          <label>Email subject<input id="automation-subject" maxlength="200"></label>
+          <label>Message template<textarea id="automation-body" maxlength="12000"></textarea></label>
+          <div id="automation-attachments" class="hint"></div>
+        </fieldset>
         <label><input id="automation-enabled" type="checkbox" checked> Enable schedule</label>
         <p class="hint" style="margin-top:16px">Delivery: in-app results and run history. Email remains a separate, reviewed action.</p>
         <p id="automation-error" class="form-error" role="alert"></p>
@@ -382,7 +392,13 @@
         const status = element("p", "Review the draft and choose Preview email. Nothing is sent yet.", "mail-status");
         const preview = element("button", "Preview email", "button");
         preview.type = "submit";
-        panel.append(status, preview);
+        const controls = element("div", "", "mail-actions");
+        const automate = emailAutomationButton(() => ({
+          ...draft, recipient: recipient.value.trim(), subject: subject.value, body: body.value,
+          attachment_ids: checks.filter(check => check.checked).map(check => check.value),
+        }));
+        controls.append(preview, automate);
+        panel.append(status, controls);
         panel.addEventListener("submit", async event => {
           event.preventDefault();
           preview.disabled = true;
@@ -395,7 +411,7 @@
               }),
             });
             panel.remove();
-            renderEmailReview(message, reviewed);
+            renderEmailReview(message, {...reviewed, source_question: draft.source_question});
           } catch (error) {
             status.textContent = error.message;
             status.className = "mail-status error";
@@ -481,7 +497,7 @@
             fail("Google's Gmail connection could not open. Refresh the page and try again.");
           }
         });
-        controls.append(edit, send);
+        controls.append(edit, send, emailAutomationButton(() => draft));
         panel.append(status, controls);
         message.appendChild(panel);
         messages.scrollTop = messages.scrollHeight;
@@ -596,7 +612,20 @@
           if (exchange.answer.saved_draft) {
             const draft = exchange.answer.saved_draft;
             const saved = element("div", "", "mail-panel");
-            saved.append(element("h3", "Saved email draft"), element("p", "To: " + draft.recipient), element("strong", draft.subject), element("p", draft.body, "mail-body"), element("p", "Ask to prepare this draft again to edit, preview and send it.", "hint"));
+            saved.append(element("h3", "Saved email draft"), element("p", "To: " + draft.recipient), element("strong", draft.subject), element("p", draft.body, "mail-body"), element("p", "Open this draft to edit, preview and send it.", "hint"));
+            const reopen = element("button", "Open editable draft", "button secondary");
+            reopen.type = "button";
+            reopen.addEventListener("click", async () => {
+              reopen.disabled = true;
+              try {
+                const current = await callApi("/web/conversations/" + encodeURIComponent(conversationId) + "/drafts/" + encodeURIComponent(exchange.id) + "/prepare", {method:"POST", body:"{}"});
+                saved.remove(); renderEmailDraft(message, current);
+              } catch (error) {
+                saved.appendChild(element("p", error.message + " Use Run now on the automation to regenerate expired attachments.", "error"));
+                reopen.disabled = false;
+              }
+            });
+            saved.append(reopen, emailAutomationButton(() => draft));
             message.appendChild(saved);
           }
         }
@@ -644,19 +673,46 @@
         document.getElementById("weekday-field").hidden = frequency !== "weekly";
       }
       document.getElementById("automation-frequency").addEventListener("change", scheduleFields);
+      let automationEmail = null;
+      function emailAutomationButton(getDraft) {
+        const button = element("button", "Create automation", "button secondary");
+        button.type = "button";
+        button.addEventListener("click", () => {
+          const draft = getDraft();
+          const selected = new Set(draft.attachment_ids || []);
+          const formats = [...new Set((draft.available_attachments || []).filter(r => selected.has(r.report_id)).map(r => r.format))];
+          showView("automations");
+          editAutomation({
+            name: (draft.subject || "Scheduled email draft").slice(0,100),
+            prompt: draft.source_question || "Prepare an updated analysis for: " + (draft.subject || "Identity risk review"),
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata",
+            email_template: {recipient:draft.recipient || "", subject:draft.subject || "Identity risk review", body:draft.body || "Summarise the latest analysis.", formats},
+          });
+        });
+        return button;
+      }
       function editAutomation(item = null) {
         editingAutomation = item?.id || "";
-        document.getElementById("automation-dialog-title").textContent = item ? "Edit automation" : "Create automation";
+        document.getElementById("automation-dialog-title").textContent = item?.id ? "Edit automation" : "Create automation";
         for (const [field, fallback] of Object.entries({name:"",prompt:"",frequency:"daily",time:"09:00",timezone:"Asia/Kolkata",weekday:0})) document.getElementById("automation-" + field).value = item?.[field] ?? fallback;
         document.getElementById("automation-enabled").checked = item?.enabled ?? true;
         document.getElementById("automation-error").textContent = "";
+        automationEmail = item?.email_template ? {...item.email_template} : null;
+        document.getElementById("automation-email-fields").hidden = !automationEmail;
+        for (const field of ["recipient", "subject", "body"]) {
+          const input = document.getElementById("automation-" + field);
+          input.value = automationEmail?.[field] || "";
+          input.disabled = !automationEmail;
+          input.required = !!automationEmail && field !== "recipient";
+        }
+        document.getElementById("automation-attachments").textContent = automationEmail?.formats?.length ? "Attachments regenerated each run: " + automationEmail.formats.map(f => f.toUpperCase()).join(", ") : "No attachments selected.";
         scheduleFields(); automationDialog.showModal();
       }
       document.getElementById("create-automation").addEventListener("click", () => editAutomation());
       document.getElementById("automation-cancel").addEventListener("click", () => automationDialog.close());
       function automationSpec(item) {
-        const {name,prompt,frequency,time,timezone,weekday,enabled} = item;
-        return {name,prompt,frequency,time,timezone,weekday,enabled};
+        const {name,prompt,frequency,time,timezone,weekday,enabled,email_template} = item;
+        return {name,prompt,frequency,time,timezone,weekday,enabled,email_template};
       }
       document.getElementById("automation-form").addEventListener("submit", async event => {
         event.preventDefault();
@@ -665,6 +721,8 @@
         for (const field of ["name","prompt","frequency","time","timezone"]) item[field] = document.getElementById("automation-" + field).value.trim();
         item.weekday = Number(document.getElementById("automation-weekday").value);
         item.enabled = document.getElementById("automation-enabled").checked;
+        item.email_template = automationEmail ? {...automationEmail} : null;
+        if (item.email_template) for (const field of ["recipient", "subject", "body"]) item.email_template[field] = document.getElementById("automation-" + field).value.trim();
         try {
           await callApi("/web/automations" + (editingAutomation ? "/" + editingAutomation : ""), {method:editingAutomation ? "PUT" : "POST", body:JSON.stringify(item)});
           automationDialog.close(); await refreshAutomations();
@@ -687,6 +745,7 @@
         for (const item of automationList) {
           const card = element("article", "", "automation-card");
           card.append(element("span", item.enabled ? "Active" : "Paused", "badge" + (item.enabled ? "" : " paused")), element("h4", item.name), element("p", item.prompt, "task-prompt"));
+          if (item.email_template) card.appendChild(element("p", "Email draft for " + (item.email_template.recipient || "recipient to be added") + " · Review before sending", "hint"));
           const days = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
           const schedule = item.frequency === "hourly" ? "Every hour" : (item.frequency === "weekly" ? "Every " + days[item.weekday] : "Every day") + " at " + item.time;
           card.append(element("p", schedule + " · " + item.timezone + "\nNext: " + formatTime(item.next_run, item.timezone) + "\nLast run: " + item.last_status, "meta"));

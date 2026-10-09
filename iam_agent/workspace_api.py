@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from datetime import UTC, datetime, timedelta
@@ -14,7 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from iam_agent.authorization import AuthorizationError
 from iam_agent.chat import _render
-from iam_agent.models import ChatActor
+from iam_agent.email_service import EmailError, validate_recipient
+from iam_agent.models import ChatActor, EmailContent, ReportDescriptor, ReportFormat
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +24,22 @@ logger = logging.getLogger(__name__)
 class ConversationInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str = Field(default="New chat", min_length=1, max_length=100)
+
+
+class AutomationEmail(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    recipient: str = Field(default="", max_length=254)
+    subject: str = Field(min_length=1, max_length=200, pattern=r"^[^\r\n]+$")
+    body: str = Field(min_length=1, max_length=12000)
+    formats: list[ReportFormat] = Field(default_factory=list, max_length=5)
+
+    @field_validator("recipient")
+    @classmethod
+    def valid_recipient(cls, value):
+        try:
+            return validate_recipient(value) if value.strip() else ""
+        except EmailError as exc:
+            raise ValueError(str(exc)) from exc
 
 
 class AutomationInput(BaseModel):
@@ -33,6 +51,7 @@ class AutomationInput(BaseModel):
     timezone: str = "Asia/Kolkata"
     weekday: int = Field(default=0, ge=0, le=6)
     enabled: bool = True
+    email_template: AutomationEmail | None = None
 
     @field_validator("name", "prompt")
     @classmethod
@@ -88,12 +107,33 @@ async def run_automation(runtime, owner, item_id, *, scheduled=False):
     try:
         # Scheduled tasks are restricted to analysis, even if the prompt asks to send mail.
         # The owner's current grants are rechecked by the orchestrator on every run.
+        template = item.get("email_template")
+        formats = [ReportFormat(f) for f in template["formats"]] if template else []
         answer = await asyncio.wait_for(runtime.chat.orchestrator.answer(
             actor=ChatActor(principal=owner), question=item["prompt"],
             conversation_key=f"web-spaces/browser-demo:{conversation_id}:{owner.casefold()}",
             allow_actions=False,
+            report_formats=formats,
         ), timeout=210)
         payload = {"text": _render(answer, suggestions=False)}
+        if template:
+            if not set(formats).issubset({r.format for r in answer.reports}):
+                raise ValueError("A scheduled attachment could not be generated")
+            content = await asyncio.wait_for(
+                runtime.chat.orchestrator.actions.author.email(answer, json.dumps({
+                    "task": "Write a fresh draft using the current analysis. Use this template "
+                            "for tone and structure. Replace stale findings with current evidence.",
+                    "template": template,
+                })), timeout=45,
+            )
+            payload["reports"] = [r.model_dump(mode="json") for r in answer.reports]
+            payload["email_draft"] = {
+                "recipient": template["recipient"], "subject": template["subject"],
+                "body": content.body, "source_question": item["prompt"],
+                "available_attachments": payload["reports"],
+                "attachment_ids": [r.report_id for r in answer.reports],
+            }
+            payload["text"] += "\n\nEmail draft prepared for review. Nothing has been sent."
         await asyncio.to_thread(store.create_conversation, owner, conversation_id,
                                 f"{item['name']} · {datetime.now(UTC):%d %b %H:%M} UTC")
         await asyncio.to_thread(store.append_exchange, owner, conversation_id,
@@ -170,6 +210,32 @@ def workspace_router(get_runtime, verify_identity):
         item.update(title=request.title, updated_at=time.time())
         return public(await asyncio.to_thread(runtime.workspace.put, "conversations", owner,
                                               item_id, item))
+
+    @router.post("/web/conversations/{item_id}/drafts/{exchange_id}/prepare")
+    async def prepare_saved_draft(item_id: str, exchange_id: str,
+                                  authorization: str | None = Header(default=None)):
+        runtime, owner = await access(authorization)
+        await existing(runtime.workspace, "conversations", owner, item_id)
+        exchanges = await asyncio.to_thread(runtime.workspace.exchanges, owner, item_id)
+        saved = next((e["answer"].get("saved_draft") for e in exchanges
+                      if e["id"] == exchange_id), None)
+        if not saved:
+            raise HTTPException(404, "Saved draft not found in recent history")
+        if not runtime.email_service:
+            raise HTTPException(503, "Email is not configured")
+        try:
+            return await runtime.email_service.create(
+                owner=owner,
+                conversation_key=f"web-spaces/browser-demo:{item_id}:{owner}",
+                content=EmailContent(subject=saved["subject"], body=saved["body"]),
+                recipient=saved["recipient"],
+                available=[ReportDescriptor.model_validate(r)
+                           for r in saved.get("available_attachments", [])],
+                selected_ids=saved.get("attachment_ids", []),
+                source_question=saved.get("source_question", ""),
+            )
+        except EmailError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
 
     @router.get("/web/automations")
     async def automations(authorization: str | None = Header(default=None)):

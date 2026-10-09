@@ -194,6 +194,7 @@ class ConversationActions:
         draft = await self.emails.create(
             owner=owner, conversation_key=key, content=content, recipient=decision.recipient,
             available=available, selected_ids=selected,
+            source_question=source.decomposition.clarified_question if source else question,
         )
         attachment_summary = (
             f" with {len(draft['attachment_ids'])} selected attachment(s)" if selected else ""

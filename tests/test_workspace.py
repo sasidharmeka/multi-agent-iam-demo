@@ -214,3 +214,66 @@ def test_scheduler_checks_audience_and_service_account(monkeypatch):
     })
     with pytest.raises(PermissionError):
         verify_scheduler_token(settings, "Bearer test")
+
+
+def test_email_automation_preserves_template_and_prepares_reviewable_draft(runtime, client):
+    from test_conversation_actions import build_actions
+    from test_reporting import sample_result
+
+    actions, model = build_actions()
+    runtime.email_service = actions.emails
+    runtime.chat.orchestrator.actions = actions
+
+    async def fresh_answer(**kwargs):
+        runtime.chat.orchestrator.calls.append(kwargs)
+        result = sample_result()
+        result.reports, _ = await actions.reports.create_reports(
+            owner=OWNER, result=result, formats=kwargs["report_formats"],
+        )
+        return result
+
+    runtime.chat.orchestrator.answer = fresh_answer
+    template = {"recipient": "reviewer@example.com", "subject": "Daily risk review",
+                "body": "Please summarise the latest evidence for leadership.", "formats": ["xlsx"]}
+    spec = {"name": "Review", "prompt": "Which users are riskiest?", "email_template": template}
+    response = client.post("/web/automations", json=spec)
+    assert response.status_code == 201
+    item = response.json()
+    path = "/web/automations/" + item["id"]
+    assert client.put(path, json={**spec, "enabled": False}).json()["email_template"] == template
+    run = client.post(path + "/run").json()
+    assert run["status"] == "succeeded"
+    assert runtime.chat.orchestrator.calls[0]["allow_actions"] is False
+    history_path = "/web/conversations/" + run["conversation_id"]
+    exchange = client.get(history_path).json()["exchanges"][0]
+    saved = exchange["answer"]["saved_draft"]
+    assert saved["recipient"] == template["recipient"]
+    assert saved["subject"] == template["subject"]
+    assert saved["source_question"] == spec["prompt"]
+    assert len(saved["attachment_ids"]) == 1
+    assert template["body"] in model.prompts[-1]["instruction"]
+    assert "review_token" not in saved
+    prepare_path = history_path + "/drafts/" + exchange["id"] + "/prepare"
+    assert client.post(prepare_path, headers={"Authorization": "Bearer other"}).status_code == 404
+    draft = client.post(prepare_path).json()
+    assert draft["state"] == "draft"
+    assert draft["review_token"] == ""
+    assert draft["attachment_ids"] == saved["attachment_ids"]
+    # An unavailable file must never silently disappear from a scheduled email.
+    actions.reports.store._reports.clear()
+    expired = client.post(prepare_path)
+    assert expired.status_code == 400
+    assert "expired" in expired.json()["detail"]
+
+
+def test_email_automation_rejects_unsafe_template_and_send_settings(client):
+    spec = {"name": "Review", "prompt": "Risk", "email_template": {
+        "recipient": "reviewer@example.com", "subject": "Review", "body": "Please review",
+        "formats": ["pdf"],
+    }}
+    for changes in ({"recipient": "bad-address"}, {"subject": "Hi\nBcc: other@example.com"},
+                    {"formats": ["exe"]}, {"access_token": "secret"}, {"auto_send": True}):
+        response = client.post("/web/automations", json={
+            **spec, "email_template": {**spec["email_template"], **changes},
+        })
+        assert response.status_code == 422

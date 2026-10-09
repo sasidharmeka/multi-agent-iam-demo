@@ -290,6 +290,14 @@ Automations support create/edit, hourly/daily/weekly schedules with a time zone,
 Run Now, run history, and opening results as a conversation. Runs perform read-only analysis
 and deliver results in-app. Google sign-in and the existing reviewed email-send flow remain.
 
+Email drafts and previews also offer **Create automation**. This switches to Automations
+and prefills the analysis question, current recipient, subject, message template, and selected
+attachment formats. The default schedule is daily at 09:00 in the browser's time zone;
+review it and select **Save automation**. Each run refreshes the analysis and report files
+and saves a new email draft in its result conversation. **Open editable draft** restores it
+for the existing preview/send flow. No email is sent by the scheduler. Report files retain
+their existing expiry; use Run Now to regenerate them if a saved attachment has expired.
+
 Before deploying this update, complete the one-time `scripts/setup_workspace.sh` setup
 documented in [DEPLOYMENT.md](DEPLOYMENT.md#persistent-workspace-and-scheduled-automations-october-2026).
 The deployment workflow connects Firestore and a Cloud Scheduler OIDC dispatcher.
