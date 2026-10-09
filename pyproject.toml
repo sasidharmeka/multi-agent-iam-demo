@@ -1,6 +1,6 @@
 [project]
 name = "iam-agent-platform"
-version = "3.4.0"
+version = "3.5.0"
 requires-python = ">=3.11"
 
 [tool.pytest.ini_options]
@@ -13,3 +13,4 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
+

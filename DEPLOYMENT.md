@@ -478,3 +478,71 @@ gcloud secrets delete IAM_AGENT_DATABASE_URL \
 Deleting the instance permanently removes its databases unless you first export or back them up.
 These cleanup commands are never executed by the application, setup script, or deployment
 workflow.
+
+
+## Persistent workspace and scheduled automations (October 2026)
+
+The dark workspace saves full visible question/answer exchanges in Firestore separately
+from the bounded model context. New Chat creates an independent conversation; the left
+sidebar reopens existing conversations and supports renaming. The history endpoint pages
+through 50 exchanges at a time. Conversations previously cleared while using the old
+in-memory UI cannot be reconstructed after a server restart. Old downloadable artifacts
+and editable email sessions remain process-local: stored transcripts retain report links
+and draft text, but expired artifacts must be regenerated and emails previewed again.
+
+Before the first deployment of this feature, run the following in Cloud Shell **as a
+project administrator**, from a checkout of this repository:
+
+```bash
+export GCP_PROJECT_ID=rapid-stage-506406-t4
+export GCP_REGION=us-central1
+export RUNTIME_SERVICE_ACCOUNT="iam-agent-runtime@${GCP_PROJECT_ID}.iam.gserviceaccount.com"
+export DEPLOY_SERVICE_ACCOUNT="iam-agent-deploy@${GCP_PROJECT_ID}.iam.gserviceaccount.com"
+bash scripts/setup_workspace.sh
+```
+
+Use the actual account names from your GitHub Environment if they differ. This idempotent
+setup enables Firestore and Cloud Scheduler, creates the default native Firestore database
+only when absent, gives the runtime Firestore read/write access, and gives the deployer
+scheduler-management and runtime-service-account attachment permissions. It does not remove
+or overwrite existing data. The database location is set only when first created.
+
+Then run **Actions → Deploy read-only IAM agent → Run workflow → dev (or prod)**.
+The deployment workflow enables `WORKSPACE_PERSISTENCE_ENABLED` and
+`FIRESTORE_CONVERSATIONS_ENABLED`, deploys the app, creates/updates one Cloud Scheduler
+job per service, and configures its exact OIDC audience and expected service account.
+The dispatcher endpoint is public at the transport layer just like the existing web UI,
+but rejects requests without a verified Google token for that scheduler identity and audience.
+Never use a browser token, a static shared secret, or an unauthenticated timer.
+
+In **Automations**, create a named analysis with an hourly, daily, or weekly schedule and
+an IANA time zone. Use **Run now** to test immediately, **Run history** to read saved results,
+and **Open result chat** to continue the analysis. Edit, pause/resume, and archive are supported.
+A paused automation can still be tested with Run Now. Results are delivered in-app only;
+there is no automatic email send or stored Gmail access token. Existing email review/send
+continues unchanged. Scheduled runs have no conversation-action tools and cannot send mail.
+
+Operational behavior:
+
+- Up to 20 active/unarchived definitions per account; the dispatcher claims up to five due
+  tasks each minute. A Firestore transaction and 10-minute lease prevent overlapping runs.
+- Each analysis has a 210-second deadline. Schedules advance when claimed. Failed or interrupted
+  occurrences are not automatically replayed; later scheduled occurrences continue. Use Run Now
+  after a failure. This avoids duplicated expensive analyses from dispatcher retries.
+- Daily/weekly schedules use the configured zone; nonexistent DST local times are skipped.
+  A repeated local time during the autumn clock change can run twice. Hourly means one hour
+  from saving/resuming the schedule. UI timestamps show the configured zone.
+- The owner's current IAM grants are checked for every run. No owner identity can be supplied
+  by the browser API. One account cannot list, read, rename, run, or edit another account's data.
+- The original Cloud Run maximum of one instance is retained. This feature adds Firestore
+  reads/writes and one Scheduler dispatch per minute, plus Gemini/BigQuery costs per analysis.
+- History and saved automation runs are retained until an administrator removes them. Run history
+  displays the latest 30 runs for a definition; archival stops future runs and preserves data.
+- Without the persistence flag, offline development uses process memory and the UI explicitly
+  warns that data will reset. Without scheduler configuration, the UI says timed runs are not
+  connected; Run Now remains available. Production should use both.
+
+If schedules do not fire, check the job's last execution in Cloud Scheduler, the configured
+OIDC audience, and Cloud Run logs. If Firestore requests fail, verify the default database
+exists and the runtime account has `roles/datastore.user`. The deployment fails with an
+instruction to run the setup script if it cannot manage the dispatcher job.

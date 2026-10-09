@@ -80,3 +80,22 @@ class GoogleWebIdentityVerifier:
             "name": str(claims.get("name", "")),
             "picture": str(claims.get("picture", "")),
         }
+
+
+
+def verify_scheduler_token(settings: Settings, authorization: str | None) -> None:
+    """Only the configured Cloud Scheduler service account may dispatch jobs."""
+    audience = settings.automation_scheduler_audience
+    expected = settings.automation_scheduler_service_account
+    if not audience or not expected or not authorization or not authorization.startswith("Bearer "):
+        raise PermissionError("Scheduler is not configured or token is missing")
+    from google.auth.transport.requests import Request
+    from google.oauth2 import id_token
+    try:
+        claims = id_token.verify_oauth2_token(
+            authorization.removeprefix("Bearer ").strip(), Request(), audience,
+        )
+    except Exception as exc:
+        raise PermissionError("Invalid scheduler token") from exc
+    if claims.get("email") != expected or claims.get("email_verified") not in {True, "true"}:
+        raise PermissionError("Unexpected scheduler principal")

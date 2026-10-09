@@ -6,215 +6,179 @@
     <title>IAM Agent</title>
     <script src="https://accounts.google.com/gsi/client" async defer></script>
     <style>
-      :root {
-        color-scheme: light;
-        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        --ink: #162238;
-        --muted: #65738a;
-        --line: #dce3ed;
-        --panel: #ffffff;
-        --canvas: #f3f6fa;
-        --brand: #2758d7;
-        --brand-dark: #183a93;
-        --danger: #b42318;
-      }
-
-      * { box-sizing: border-box; }
-      body { margin: 0; background: var(--canvas); color: var(--ink); }
-      button, input, textarea { font: inherit; }
-      button { cursor: pointer; }
-
-      .shell {
-        min-height: 100vh;
-        display: grid;
-        grid-template-columns: minmax(230px, 300px) minmax(0, 1fr);
-      }
-
-      aside {
-        padding: 28px;
-        color: white;
-        background: linear-gradient(155deg, #10265b, #244fb9 68%, #3b78e7);
-      }
-
-      .mark {
-        width: 48px;
-        height: 48px;
-        display: grid;
-        place-items: center;
-        border-radius: 14px;
-        background: rgba(255, 255, 255, 0.16);
-        font-weight: 800;
-      }
-
-      h1 { margin: 18px 0 8px; font-size: 28px; }
-      aside p { margin: 0; color: #d9e4ff; line-height: 1.55; }
-      .nav-actions { display: grid; gap: 9px; margin-top: 24px; }
-      .nav-actions button { text-align: left; padding: 11px 13px; border: 1px solid rgba(255,255,255,.25); border-radius: 10px; color: white; background: rgba(255,255,255,.12); }
-      .nav-actions button[aria-pressed="true"] { background: rgba(255,255,255,.28); font-weight: 700; }
-      .nav-actions button:disabled { opacity: .5; cursor: not-allowed; }
-      #automations-view { display: none; padding: 24px 2px; }
-      #automations-view .empty { text-align: left; }
-      .identity { margin-top: 32px; padding-top: 22px; border-top: 1px solid rgba(255,255,255,.2); }
-      .identity strong, .identity span { display: block; }
-      .identity span { margin-top: 4px; color: #d9e4ff; overflow-wrap: anywhere; }
-
-      main {
-        width: min(920px, 100%);
-        margin: 0 auto;
-        min-height: 100vh;
-        display: grid;
-        grid-template-rows: auto 1fr auto;
-        padding: 24px;
-      }
-
-      header, .composer, .empty, .message {
-        background: var(--panel);
-        border: 1px solid var(--line);
-        box-shadow: 0 10px 28px rgba(25, 45, 80, 0.06);
-      }
-
-      header {
-        border-radius: 16px;
-        padding: 16px 18px;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 18px;
-      }
-
-      header h2 { margin: 0; font-size: 18px; }
-      header p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
-      #signout { display: none; }
-
-      .button {
-        border: 0;
-        border-radius: 10px;
-        padding: 10px 14px;
-        color: white;
-        background: var(--brand);
-        font-weight: 700;
-      }
-
-      .button:hover { background: var(--brand-dark); }
-      .button.secondary { color: var(--ink); background: #edf2fa; }
-      .button.danger { background: var(--danger); }
-
-      #messages {
-        min-height: 0;
-        overflow-y: auto;
-        padding: 24px 2px;
-        display: flex;
-        flex-direction: column;
-        gap: 14px;
-      }
-
-      .empty { border-radius: 16px; padding: 28px; text-align: center; }
-      .empty h3 { margin: 0 0 10px; }
-      .empty p { margin: 0; color: var(--muted); line-height: 1.6; }
-
-      .message {
-        width: min(720px, 90%);
-        border-radius: 16px;
-        padding: 16px 18px;
-        line-height: 1.55;
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
-      }
-
-      .message.user { align-self: flex-end; color: white; background: var(--brand); border-color: var(--brand); }
-      .message.agent { align-self: flex-start; }
-      .message.error { align-self: flex-start; color: var(--danger); border-color: #f2b8b5; }
-      .message .label { display: block; margin-bottom: 8px; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; opacity: .72; }
-      .downloads { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-      .download { border: 1px solid #b9c8e4; border-radius: 9px; padding: 8px 11px; color: var(--brand-dark); background: #edf2fa; font-weight: 700; }
-      .download:hover { border-color: var(--brand); background: #e1e9f8; }
-      .download:disabled { cursor: wait; opacity: .55; }
-      .suggestions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; white-space: normal; }
-      .suggestion { text-align: left; border: 1px solid #b9c8e4; border-radius: 18px; padding: 8px 12px; color: var(--brand-dark); background: white; }
-      .suggestion:hover { background: #edf2fa; border-color: var(--brand); }
-      button:disabled { opacity: .55; cursor: not-allowed; }
-      .mail-panel { white-space: normal; margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
-      .mail-panel h3 { margin: 0 0 14px; }
-      .mail-panel label { display: block; font-size: 14px; font-weight: 600; margin: 12px 0; }
-      .mail-panel input:not([type=checkbox]), .mail-panel textarea { display: block; width: 100%; margin-top: 5px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
-      .mail-panel textarea { resize: vertical; min-height: 220px; line-height: 1.5; }
-      .mail-panel input[type=checkbox] { margin-right: 8px; }
-      .mail-body { white-space: pre-wrap; padding: 14px; background: #f3f6fa; border-radius: 10px; }
-      .mail-status { color: var(--muted); font-size: 14px; }
-      .mail-status.error { color: var(--danger); }
-      .mail-actions { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
-      .composer { border-radius: 16px; padding: 12px; display: flex; gap: 10px; }
-      .composer input { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
-      .composer input:focus { outline: 3px solid rgba(39, 88, 215, .15); border-color: var(--brand); }
-      .composer input:disabled, .composer button:disabled { cursor: not-allowed; opacity: .55; }
-
-      @media (max-width: 720px) {
-        .shell { grid-template-columns: 1fr; }
-        aside { padding: 18px 22px; }
-        aside p, .identity { display: none; }
-        h1 { margin: 8px 0 0; font-size: 22px; }
-        main { min-height: calc(100vh - 98px); padding: 14px; }
-      }
+      :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; --ink:#eceeed; --muted:#9baba4; --line:#303834; --panel:#1b211e; --canvas:#121714; --brand:#a8e5c0; --brand-dark:#c6f4d6; --danger:#ffadad; }
+      * { box-sizing:border-box; }
+      [hidden] { display:none !important; }
+      body { margin:0; background:var(--canvas); color:var(--ink); }
+      button,input,textarea,select { font:inherit; }
+      button { cursor:pointer; }
+      button:disabled { opacity:.45; cursor:not-allowed; }
+      button:focus-visible,a:focus-visible { outline:2px solid var(--brand); outline-offset:3px; }
+      input,textarea,select { color:var(--ink); background:#141a16; border:1px solid var(--line); border-radius:10px; padding:11px 12px; }
+      input:focus,textarea:focus,select:focus { outline:2px solid #a8e5c044; border-color:var(--brand); }
+      .shell { height:100dvh; display:grid; grid-template-columns:270px minmax(0,1fr); }
+      aside { display:flex; flex-direction:column; gap:16px; min-height:0; padding:24px 18px; background:#0d120f; border-right:1px solid var(--line); }
+      .brand-row { display:flex; align-items:center; gap:12px; }
+      .mark { width:38px; height:38px; display:grid; place-items:center; border-radius:12px; background:#a8e5c018; border:1px solid #a8e5c038; color:var(--brand); font-size:12px; font-weight:800; }
+      h1 { margin:0; font-size:17px; font-weight:650; letter-spacing:-.4px; }
+      aside p { margin:3px 0 0; color:var(--muted); font-size:12px; }
+      .nav-actions { display:grid; gap:7px; }
+      .nav-actions button { text-align:left; padding:12px 14px; border:1px solid transparent; border-radius:10px; color:var(--ink); background:transparent; }
+      .nav-actions button[aria-pressed="true"] { background:#222d26; border-color:#344b3c; color:var(--brand); }
+      .nav-actions #new-chat { background:var(--brand); color:#102518; font-weight:650; margin-bottom:8px; }
+      .eyebrow { color:var(--muted); text-transform:uppercase; letter-spacing:.12em; font-size:10px; font-weight:650; }
+      .history { flex:1; overflow:auto; min-height:80px; }
+      .history button { width:100%; border:0; border-radius:8px; background:transparent; color:#bdc7c0; text-align:left; padding:10px 12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; }
+      .history button:hover,.history button[aria-current="true"] { background:#222b25; color:white; }
+      .history p { padding:12px; line-height:1.7; }
+      .identity { padding:16px 6px 0; border-top:1px solid var(--line); }
+      .identity strong { font-size:11px; color:var(--muted); font-weight:500; }
+      .identity span { display:block; margin-top:5px; font-size:12px; overflow-wrap:anywhere; }
+      main { min-width:0; min-height:0; display:flex; flex-direction:column; }
+      header { padding:20px 32px; display:flex; align-items:center; gap:18px; border-bottom:1px solid var(--line); min-height:84px; }
+      .header-title { flex:1; min-width:0; }
+      header h2 { margin:0; font-size:15px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      header p { margin:6px 0 0; color:var(--muted); font-size:12px; }
+      #signout { display:none; }
+      .button { border:1px solid transparent; border-radius:9px; padding:10px 15px; color:#112619; background:var(--brand); font-size:13px; font-weight:650; }
+      .button:hover { background:var(--brand-dark); }
+      .button.secondary { color:var(--ink); background:#252e28; border-color:var(--line); }
+      .button.danger { background:#3b2525; color:var(--danger); border-color:#613c3c; }
+      #rename-chat { display:none; }
+      #rename-form { display:none; gap:8px; padding:12px 32px; }
+      #rename-form input { flex:1; }
+      #workspace-status { margin:0; padding:8px 32px; font-size:12px; color:var(--muted); }
+      #workspace-status:empty { display:none; }
+      #workspace-status.error { color:var(--danger); }
+      #messages { flex:1; min-height:0; overflow-y:auto; padding:32px max(24px,calc((100% - 840px)/2)); display:flex; flex-direction:column; gap:24px; scroll-behavior:smooth; }
+      .empty { margin:auto 0; padding:36px 12px 60px; text-align:center; }
+      .empty .hero-mark { color:var(--brand); font-size:35px; margin-bottom:20px; }
+      .empty h3 { font-size:clamp(24px,3vw,34px); letter-spacing:-1px; font-weight:500; margin:0 0 14px; }
+      .empty p { margin:0; color:var(--muted); line-height:1.7; font-size:14px; }
+      .starter-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:28px auto 0; max-width:610px; }
+      .starter-grid button { border:1px solid var(--line); border-radius:12px; background:var(--panel); color:#c9d3cd; padding:16px; text-align:left; font-size:13px; line-height:1.5; }
+      .starter-grid button:hover { border-color:#5c8269; }
+      .message { width:100%; line-height:1.75; white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px; }
+      .message.user { align-self:flex-end; width:fit-content; max-width:85%; padding:14px 20px; border-radius:18px 18px 4px 18px; background:#26352c; }
+      .message.agent { padding:2px 4px; }
+      .message.error { color:var(--danger); }
+      .message .label { display:block; margin-bottom:8px; color:var(--muted); font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.1em; }
+      .message.agent .label { color:var(--brand); }
+      .downloads,.suggestions,.mail-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px; white-space:normal; }
+      .download,.suggestion { border:1px solid var(--line); border-radius:9px; padding:9px 12px; color:#c5e2ce; background:var(--panel); text-align:left; font-size:12px; }
+      .download:hover,.suggestion:hover { background:#29392e; }
+      .mail-panel { white-space:normal; margin-top:18px; border:1px solid var(--line); border-radius:14px; padding:20px; background:var(--panel); }
+      .mail-panel h3 { margin:0 0 14px; }
+      .mail-panel label { display:block; font-size:13px; font-weight:600; margin:12px 0; }
+      .mail-panel input:not([type=checkbox]),.mail-panel textarea { display:block; width:100%; margin-top:6px; }
+      .mail-panel textarea { resize:vertical; min-height:220px; line-height:1.6; }
+      .mail-panel input[type=checkbox] { margin-right:8px; }
+      .mail-body { white-space:pre-wrap; padding:14px; background:#121714; border-radius:10px; }
+      .mail-status { color:var(--muted); font-size:13px; }
+      .mail-status.error { color:var(--danger); }
+      .composer { margin:0 max(24px,calc((100% - 840px)/2)) 12px; padding:10px; display:flex; gap:10px; border:1px solid #46594c; border-radius:16px; background:var(--panel); box-shadow:0 8px 36px #0002; }
+      .composer input { flex:1; min-width:0; background:transparent; border:0; padding:12px; font-size:14px; }
+      .composer-note { margin:0 16px 18px; text-align:center; color:#798b80; font-size:11px; }
+      #automations-view { display:none; flex:1; min-height:0; overflow:auto; padding:32px; }
+      .section-heading { display:flex; justify-content:space-between; align-items:center; gap:16px; margin-bottom:24px; }
+      .section-heading h3 { font-size:26px; font-weight:500; letter-spacing:-.7px; margin:0 0 8px; }
+      .section-heading p,.hint { color:var(--muted); font-size:13px; line-height:1.6; margin:0; }
+      #automation-notice { border:1px solid var(--line); background:var(--panel); padding:13px 16px; border-radius:10px; margin-bottom:20px; }
+      #automation-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(290px,1fr)); gap:16px; }
+      .automation-card { background:var(--panel); border:1px solid var(--line); border-radius:15px; padding:22px; }
+      .automation-card h4 { margin:12px 0 8px; font-size:17px; font-weight:550; }
+      .automation-card .task-prompt { color:#c0cdc4; font-size:13px; line-height:1.65; white-space:pre-wrap; overflow-wrap:anywhere; }
+      .automation-card .meta { white-space:pre-line; color:var(--muted); font-size:12px; line-height:1.8; }
+      .badge { font-size:10px; text-transform:uppercase; letter-spacing:.09em; padding:5px 8px; border-radius:5px; color:var(--brand); background:#a8e5c013; }
+      .badge.paused { color:#ccb68b; background:#ccb68b15; }
+      .automation-actions { display:flex; flex-wrap:wrap; gap:7px; margin-top:18px; }
+      .automation-actions .button { padding:8px 10px; font-size:12px; }
+      dialog { background:#18201b; color:var(--ink); border:1px solid #445b4b; border-radius:18px; width:min(590px,calc(100% - 28px)); max-height:90dvh; padding:28px; box-shadow:0 30px 100px #0009; }
+      dialog::backdrop { background:#0009; backdrop-filter:blur(3px); }
+      dialog h3 { font-size:23px; font-weight:500; margin:0 0 8px; }
+      dialog label { display:block; font-size:12px; color:#c0cdc4; margin-top:18px; }
+      dialog input:not([type=checkbox]),dialog textarea,dialog select { display:block; width:100%; margin-top:8px; }
+      dialog textarea { min-height:115px; resize:vertical; line-height:1.6; }
+      .form-row { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+      .dialog-actions { display:flex; justify-content:flex-end; gap:9px; margin-top:24px; }
+      .form-error { color:var(--danger); font-size:13px; }
+      #run-history { margin-top:26px; }
+      .run-entry { margin-top:12px; border:1px solid var(--line); border-radius:12px; padding:18px; }
+      .run-entry summary { cursor:pointer; font-size:13px; }
+      .run-entry pre { white-space:pre-wrap; font:inherit; font-size:13px; line-height:1.7; color:#c8d2cc; }
+      @media(max-width:850px) { .shell { grid-template-columns:220px minmax(0,1fr); } header { padding:16px 20px; flex-wrap:wrap; } #automations-view { padding:22px; } }
+      @media(max-width:600px) { .shell { grid-template-columns:1fr; height:auto; min-height:100dvh; } aside { max-height:280px; padding:16px; border-right:0; border-bottom:1px solid var(--line); gap:10px; } .nav-actions { grid-template-columns:1fr 1fr 1fr; } .nav-actions #new-chat { margin:0; } .nav-actions button { padding:10px; font-size:12px; } .identity { display:none; } .history { min-height:0; max-height:90px; } .history button { width:auto; max-width:220px; margin-right:4px; } main { min-height:70dvh; } #messages { min-height:340px; padding:24px 18px; } .composer { margin:0 14px 10px; } .empty { padding:25px 0; } .starter-grid { grid-template-columns:1fr; } .section-heading { align-items:flex-start; } .section-heading h3 { font-size:22px; } .form-row { grid-template-columns:1fr; gap:0; } }
     </style>
   </head>
   <body>
     <div class="shell">
       <aside>
-        <div class="mark">IAM</div>
-        <h1>IAM Analytics Agent</h1>
-        <p>Explore IAM evidence, prepare reports, and share them by email after reviewing the draft. IAM data stays read-only.</p>
+        <div class="brand-row"><div class="mark">IAM</div><div><h1>Identity workspace</h1><p>Your IAM analytics assistant</p></div></div>
         <nav class="nav-actions" aria-label="Workspace">
-          <button type="button" id="chat-tab" aria-pressed="true">Chat</button>
-          <button type="button" id="new-chat" disabled>+ New chat</button>
-          <button type="button" id="automations-tab" aria-pressed="false">Automations · Coming soon</button>
+          <button type="button" id="new-chat" disabled>＋ New chat</button>
+          <button type="button" id="chat-tab" aria-pressed="true">◌ Chat</button>
+          <button type="button" id="automations-tab" aria-pressed="false">◷ Automations</button>
         </nav>
-        <div class="identity">
-          <strong>Signed-in identity</strong>
-          <span id="identity">Not signed in</span>
-        </div>
+        <div class="eyebrow">Recent chats</div>
+        <nav id="chat-history" class="history" aria-label="Chat history"><p>Sign in to see your conversations.</p></nav>
+        <div class="identity"><strong>Signed-in account</strong><span id="identity">Not signed in</span></div>
       </aside>
 
       <main>
         <header>
-          <div>
-            <h2>Conversational analytics</h2>
+          <div class="header-title">
+            <h2 id="chat-title">Conversational analytics</h2>
             <p>Read-only IAM analysis · Reports and reviewed email</p>
           </div>
+          <button id="rename-chat" class="button secondary" type="button">Rename chat</button>
           <div id="signin"></div>
           <button id="signout" class="button secondary" type="button">Sign out</button>
         </header>
 
+        <form id="rename-form"><input id="rename-title" aria-label="Chat title" maxlength="100" required><button class="button" type="submit">Save title</button><button id="rename-cancel" class="button secondary" type="button">Cancel</button></form>
+        <p id="workspace-status" role="status"></p>
         <section id="messages" aria-live="polite">
           <div id="empty" class="empty">
-            <h3>Sign in to start</h3>
+            <div class="hero-mark">✳</div><h3>Clarity for every identity.</h3>
             <p>Then ask <strong>Which users are riskiest?</strong> or <strong>Why is user12 risky?</strong></p>
           </div>
         </section>
 
         <section id="automations-view" aria-label="Automations">
-          <div class="empty">
-            <h3>Scheduled IAM automations are being developed</h3>
-            <p>This release does not schedule jobs or send emails automatically. Existing email sending still requires your explicit review and confirmation.</p>
-          </div>
+          <div class="section-heading"><div><h3>Keep an eye on what matters.</h3><p>Schedule IAM analyses. Come back to clear, grounded results.</p></div><button id="create-automation" class="button" type="button" disabled>＋ Create automation</button></div>
+          <p id="automation-notice" class="hint">Sign in to manage your automations.</p>
+          <div id="automation-list"></div>
+          <section id="run-history" aria-live="polite"></section>
         </section>
         <form id="composer" class="composer">
           <input id="prompt" type="text" maxlength="2000" autocomplete="off" placeholder="Ask anything about the IAM analytics data…" disabled>
           <button id="send" class="button" type="submit" disabled>Send</button>
         </form>
+        <p id="composer-note" class="composer-note">Read-only IAM analysis · Verify findings before taking action</p>
       </main>
     </div>
 
+    <dialog id="automation-dialog">
+      <form id="automation-form">
+        <h3 id="automation-dialog-title">Create automation</h3>
+        <p class="hint">Results are saved here. Each run uses your current IAM access.</p>
+        <label>Name<input id="automation-name" maxlength="100" placeholder="Daily identity risk review" required></label>
+        <label>What should the agent analyse?<textarea id="automation-prompt" maxlength="2000" placeholder="Summarise the riskiest users and explain the strongest risk signals." required></textarea></label>
+        <div class="form-row"><label>Frequency<select id="automation-frequency"><option value="daily">Every day</option><option value="weekly">Every week</option><option value="hourly">Every hour</option></select></label><label id="time-field">Time<input id="automation-time" type="time" value="09:00" required></label></div>
+        <div class="form-row"><label>Time zone<input id="automation-timezone" value="Asia/Kolkata" required list="timezones"><datalist id="timezones"><option value="Asia/Kolkata"><option value="UTC"><option value="America/New_York"><option value="Europe/London"></datalist></label><label id="weekday-field" hidden>Day<select id="automation-weekday"><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select></label></div>
+        <label><input id="automation-enabled" type="checkbox" checked> Enable schedule</label>
+        <p class="hint" style="margin-top:16px">Delivery: in-app results and run history. Email remains a separate, reviewed action.</p>
+        <p id="automation-error" class="form-error" role="alert"></p>
+        <div class="dialog-actions"><button id="automation-cancel" class="button secondary" type="button">Cancel</button><button id="automation-save" class="button" type="submit">Save automation</button></div>
+      </form>
+    </dialog>
     <script>
       const clientId = "__GOOGLE_CLIENT_ID__";
       let credential = "";
       let busy = false;
       let gmailBusy = false;
       const gmailScope = "https://www.googleapis.com/auth/gmail.send";
-      let conversationId = sessionStorage.getItem("iam-conversation-id");
-      if (!conversationId) {
-        conversationId = crypto.randomUUID();
-        sessionStorage.setItem("iam-conversation-id", conversationId);
-      }
+      let conversationId = "";
 
       const messages = document.getElementById("messages");
       const composer = document.getElementById("composer");
@@ -223,27 +187,21 @@
       const automationView = document.getElementById("automations-view");
       const newChat = document.getElementById("new-chat");
       function showView(view) {
+        activeView = view;
         const isChat = view === "chat";
         messages.style.display = isChat ? "flex" : "none";
         composer.style.display = isChat ? "flex" : "none";
         automationView.style.display = isChat ? "none" : "block";
+        document.getElementById("composer-note").hidden = !isChat;
+        document.getElementById("rename-chat").style.display = isChat && credential && conversationId ? "inline-block" : "none";
+        document.getElementById("chat-title").textContent = isChat ? (chatList.find(c => c.id === conversationId)?.title || "New chat") : "Automations";
+        document.getElementById("rename-form").style.display = "none";
         chatTab.setAttribute("aria-pressed", String(isChat));
         automationTab.setAttribute("aria-pressed", String(!isChat));
       }
       chatTab.addEventListener("click", () => showView("chat"));
       automationTab.addEventListener("click", () => showView("automations"));
-      newChat.addEventListener("click", () => {
-        if (busy || !credential) return;
-        conversationId = crypto.randomUUID();
-        sessionStorage.setItem("iam-conversation-id", conversationId);
-        messages.replaceChildren();
-        const intro = document.createElement("div");
-        intro.className = "empty";
-        intro.textContent = "New conversation. Ask an IAM question to begin.";
-        messages.appendChild(intro);
-        showView("chat");
-        promptInput.focus();
-      });
+      newChat.addEventListener("click", () => createChat().catch(showError));
       const empty = document.getElementById("empty");
       const promptInput = document.getElementById("prompt");
       const sendButton = document.getElementById("send");
@@ -259,7 +217,7 @@
       }
 
       function addMessage(kind, text) {
-        empty?.remove();
+        messages.querySelector(".empty")?.remove();
         const message = document.createElement("article");
         message.className = `message ${kind}`;
 
@@ -305,7 +263,7 @@
             payload = { detail: body };
           }
         }
-        if (!response.ok) throw new Error(payload.detail || `Request failed (${response.status})`);
+        if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : Array.isArray(payload.detail) ? payload.detail.map(e => e.msg).join("; ") : `Request failed (${response.status})`);
         return payload;
       }
 
@@ -360,6 +318,8 @@
         promptInput.disabled = value || !credential;
         sendButton.disabled = value || !credential;
         newChat.disabled = value || !credential;
+        document.getElementById("rename-chat").disabled = value || !credential;
+        document.querySelectorAll("#chat-history button").forEach(button => { button.disabled = value || !credential; });
         document.querySelectorAll(".suggestion").forEach(button => {
           button.disabled = value || !credential;
         });
@@ -529,9 +489,13 @@
 
       async function sendMessage(text, sourceResultId = "") {
         if (busy || !credential) return;
-        addMessage("user", text);
         setBusy(true);
         try {
+          if (!conversationId) {
+            const created = await callApi("/web/conversations", { method:"POST", body:JSON.stringify({}) });
+            conversationId = created.id;
+          }
+          addMessage("user", text);
           const payload = await callApi("/web/messages", {
             method: "POST",
             body: JSON.stringify({
@@ -542,12 +506,235 @@
           addReportButtons(message, payload.reports);
           addSuggestions(message, payload.suggested_questions, payload.result_id);
           if (payload.email_draft) renderEmailDraft(message, payload.email_draft);
+          await refreshChats();
+          rememberChat();
         } catch (error) {
           addMessage("error", error.message);
         } finally {
           setBusy(false);
           if (credential) promptInput.focus();
         }
+      }
+
+      let chatList = [];
+      let automationList = [];
+      let workspaceInfo = {};
+      let editingAutomation = "";
+      let historyEntries = [];
+      let historyCursor = null;
+      let activeView = "chat";
+      const historyNav = document.getElementById("chat-history");
+      const workspaceStatus = document.getElementById("workspace-status");
+      const automationDialog = document.getElementById("automation-dialog");
+      function showError(error) {
+        workspaceStatus.textContent = error.message || String(error);
+        workspaceStatus.className = "error";
+      }
+      function rememberChat() {
+        try { sessionStorage.setItem("iam-active-chat:" + identity.textContent, conversationId); } catch {}
+      }
+      function welcome() {
+        messages.replaceChildren();
+        const intro = element("div", "", "empty");
+        intro.append(element("div", "✳", "hero-mark"), element("h3", "What would you like to understand?"), element("p", "Explore risk, access and identity signals in your IAM data."));
+        const grid = element("div", "", "starter-grid");
+        for (const text of ["Which users are riskiest, and why?", "Show MFA bypasses by application", "Explain cross-source privilege drift", "Summarise recent identity risk signals"]) {
+          const button = element("button", text);
+          button.type = "button";
+          button.addEventListener("click", () => sendMessage(text));
+          grid.appendChild(button);
+        }
+        intro.appendChild(grid); messages.appendChild(intro);
+      }
+      function renderChatList() {
+        historyNav.replaceChildren();
+        for (const item of chatList) {
+          const button = element("button", item.title);
+          button.type = "button"; button.title = item.title;
+          button.setAttribute("aria-current", String(item.id === conversationId));
+          button.disabled = busy;
+          button.addEventListener("click", () => openChat(item.id).catch(showError));
+          historyNav.appendChild(button);
+        }
+        if (!chatList.length) historyNav.appendChild(element("p", "Your conversations will appear here."));
+        if (activeView === "chat") document.getElementById("chat-title").textContent = chatList.find(c => c.id === conversationId)?.title || "New chat";
+      }
+      async function refreshChats() {
+        const payload = await callApi("/web/conversations", {method:"GET"});
+        chatList = payload.conversations; renderChatList();
+      }
+      async function createChat() {
+        if (busy || !credential) return;
+        setBusy(true);
+        try {
+          const item = await callApi("/web/conversations", {method:"POST", body:JSON.stringify({})});
+          conversationId = item.id; historyEntries = []; historyCursor = null;
+          rememberChat(); await refreshChats(); welcome(); showView("chat");
+        } finally { setBusy(false); }
+        promptInput.focus();
+      }
+      function renderHistory() {
+        messages.replaceChildren();
+        if (!historyEntries.length) { welcome(); return; }
+        if (historyCursor) {
+          const earlier = element("button", "Load earlier messages", "button secondary");
+          earlier.addEventListener("click", async () => {
+            earlier.disabled = true;
+            try {
+              const result = await callApi("/web/conversations/" + encodeURIComponent(conversationId) + "?before=" + historyCursor, {method:"GET"});
+              historyEntries = [...result.exchanges, ...historyEntries]; historyCursor = result.next_before;
+              renderHistory(); messages.scrollTop = 0;
+            } catch (error) { showError(error); earlier.disabled = false; }
+          });
+          messages.appendChild(earlier);
+        }
+        for (const exchange of historyEntries) {
+          addMessage("user", exchange.question);
+          const message = addMessage(exchange.answer.error ? "error" : "agent", exchange.answer.text || "");
+          addReportButtons(message, exchange.answer.reports);
+          if (exchange.answer.reports?.length) message.appendChild(element("p", "Older download links may expire. Ask to regenerate the report if needed.", "hint"));
+          if (exchange.answer.saved_draft) {
+            const draft = exchange.answer.saved_draft;
+            const saved = element("div", "", "mail-panel");
+            saved.append(element("h3", "Saved email draft"), element("p", "To: " + draft.recipient), element("strong", draft.subject), element("p", draft.body, "mail-body"), element("p", "Ask to prepare this draft again to edit, preview and send it.", "hint"));
+            message.appendChild(saved);
+          }
+        }
+      }
+      async function openChat(id) {
+        if (busy || !credential) return;
+        setBusy(true);
+        try {
+          const result = await callApi("/web/conversations/" + encodeURIComponent(id), {method:"GET"});
+          conversationId = id; historyEntries = result.exchanges; historyCursor = result.next_before;
+          rememberChat(); renderHistory(); renderChatList(); showView("chat");
+        } finally { setBusy(false); }
+      }
+      async function loadWorkspace() {
+        setBusy(true);
+        try {
+          workspaceInfo = await callApi("/web/workspace", {method:"GET"});
+          workspaceStatus.className = "";
+          workspaceStatus.textContent = workspaceInfo.persistent ? "" : "Temporary workspace: history and automations reset when this server restarts.";
+          await refreshChats();
+          document.getElementById("create-automation").disabled = false;
+          await refreshAutomations();
+          let previous = "";
+          try { previous = sessionStorage.getItem("iam-active-chat:" + identity.textContent); } catch {}
+          conversationId = chatList.some(c => c.id === previous) ? previous : (chatList[0]?.id || "");
+        } finally { setBusy(false); }
+        if (conversationId) await openChat(conversationId); else welcome();
+      }
+      document.getElementById("rename-chat").addEventListener("click", () => {
+        document.getElementById("rename-title").value = chatList.find(c => c.id === conversationId)?.title || "New chat";
+        document.getElementById("rename-form").style.display = "flex";
+        document.getElementById("rename-title").focus();
+      });
+      document.getElementById("rename-cancel").addEventListener("click", () => { document.getElementById("rename-form").style.display = "none"; });
+      document.getElementById("rename-form").addEventListener("submit", async event => {
+        event.preventDefault();
+        try {
+          await callApi("/web/conversations/" + encodeURIComponent(conversationId), {method:"PATCH", body:JSON.stringify({title:document.getElementById("rename-title").value.trim()})});
+          document.getElementById("rename-form").style.display = "none"; await refreshChats();
+        } catch (error) { showError(error); }
+      });
+      function scheduleFields() {
+        const frequency = document.getElementById("automation-frequency").value;
+        document.getElementById("time-field").hidden = frequency === "hourly";
+        document.getElementById("weekday-field").hidden = frequency !== "weekly";
+      }
+      document.getElementById("automation-frequency").addEventListener("change", scheduleFields);
+      function editAutomation(item = null) {
+        editingAutomation = item?.id || "";
+        document.getElementById("automation-dialog-title").textContent = item ? "Edit automation" : "Create automation";
+        for (const [field, fallback] of Object.entries({name:"",prompt:"",frequency:"daily",time:"09:00",timezone:"Asia/Kolkata",weekday:0})) document.getElementById("automation-" + field).value = item?.[field] ?? fallback;
+        document.getElementById("automation-enabled").checked = item?.enabled ?? true;
+        document.getElementById("automation-error").textContent = "";
+        scheduleFields(); automationDialog.showModal();
+      }
+      document.getElementById("create-automation").addEventListener("click", () => editAutomation());
+      document.getElementById("automation-cancel").addEventListener("click", () => automationDialog.close());
+      function automationSpec(item) {
+        const {name,prompt,frequency,time,timezone,weekday,enabled} = item;
+        return {name,prompt,frequency,time,timezone,weekday,enabled};
+      }
+      document.getElementById("automation-form").addEventListener("submit", async event => {
+        event.preventDefault();
+        const button = document.getElementById("automation-save"); button.disabled = true;
+        const item = {};
+        for (const field of ["name","prompt","frequency","time","timezone"]) item[field] = document.getElementById("automation-" + field).value.trim();
+        item.weekday = Number(document.getElementById("automation-weekday").value);
+        item.enabled = document.getElementById("automation-enabled").checked;
+        try {
+          await callApi("/web/automations" + (editingAutomation ? "/" + editingAutomation : ""), {method:editingAutomation ? "PUT" : "POST", body:JSON.stringify(item)});
+          automationDialog.close(); await refreshAutomations();
+        } catch (error) { document.getElementById("automation-error").textContent = error.message; }
+        finally { button.disabled = false; }
+      });
+      function formatTime(seconds, zone) {
+        if (!seconds) return "—";
+        return new Date(seconds * 1000).toLocaleString(undefined, {timeZone:zone || undefined, dateStyle:"medium",timeStyle:"short"});
+      }
+      async function refreshAutomations() {
+        const payload = await callApi("/web/automations", {method:"GET"}); automationList = payload.automations;
+        document.getElementById("automation-notice").textContent = workspaceInfo.scheduler_enabled ? "Schedules run on the server, even when this tab is closed. Results stay in your workspace. Run Now lets you test immediately." : "Run Now is available. Timed runs need the Cloud Scheduler setup in the deployment workflow; schedules will not fire until it is connected.";
+        const list = document.getElementById("automation-list"); list.replaceChildren();
+        if (!automationList.length) {
+          const blank = element("div", "", "automation-card");
+          blank.append(element("span", "YOUR FIRST ROUTINE", "eyebrow"), element("h4", "A fresh view, on your schedule."), element("p", "Try a daily risk review or a weekly access-drift summary. Create an automation, then use Run Now to test it.", "task-prompt"));
+          list.appendChild(blank);
+        }
+        for (const item of automationList) {
+          const card = element("article", "", "automation-card");
+          card.append(element("span", item.enabled ? "Active" : "Paused", "badge" + (item.enabled ? "" : " paused")), element("h4", item.name), element("p", item.prompt, "task-prompt"));
+          const days = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
+          const schedule = item.frequency === "hourly" ? "Every hour" : (item.frequency === "weekly" ? "Every " + days[item.weekday] : "Every day") + " at " + item.time;
+          card.append(element("p", schedule + " · " + item.timezone + "\nNext: " + formatTime(item.next_run, item.timezone) + "\nLast run: " + item.last_status, "meta"));
+          const actions = element("div", "", "automation-actions");
+          function action(label, handler, cls = "button secondary") {
+            const button = element("button", label, cls); button.type = "button";
+            button.addEventListener("click", async () => {
+              button.disabled = true;
+              try { await handler(button); } catch (error) { showError(error); }
+              finally { button.disabled = false; }
+            });
+            actions.appendChild(button);
+          }
+          action("Run now", async button => {
+            button.textContent = "Running…";
+            try {
+              const result = await callApi("/web/automations/" + item.id + "/run", {method:"POST",body:"{}"});
+              await Promise.all([refreshAutomations(),refreshChats()]); await showRuns(item);
+              workspaceStatus.className = result.status === "succeeded" ? "" : "error";
+              workspaceStatus.textContent = result.status === "succeeded" ? "Automation completed. View the result below or open its chat in the sidebar." : result.text;
+            } finally { button.textContent = "Run now"; }
+          }, "button");
+          action("Edit", () => editAutomation(item));
+          action(item.enabled ? "Pause" : "Resume", async () => {
+            await callApi("/web/automations/" + item.id, {method:"PUT",body:JSON.stringify({...automationSpec(item),enabled:!item.enabled})}); await refreshAutomations();
+          });
+          action("Run history", () => showRuns(item));
+          action("Archive", async () => {
+            if (!window.confirm("Archive “" + item.name + "” and stop its schedule?")) return;
+            await callApi("/web/automations/" + item.id, {method:"DELETE"}); await refreshAutomations(); document.getElementById("run-history").replaceChildren();
+          });
+          card.appendChild(actions); list.appendChild(card);
+        }
+      }
+      async function showRuns(item) {
+        const payload = await callApi("/web/automations/" + item.id + "/runs", {method:"GET"});
+        const section = document.getElementById("run-history"); section.replaceChildren(element("h3", "Run history · " + item.name));
+        if (!payload.runs.length) section.appendChild(element("p", "No runs yet. Use Run Now to test this automation.", "hint"));
+        for (const run of payload.runs) {
+          const details = element("details", "", "run-entry"); details.open = true;
+          details.append(element("summary", run.status + " · " + formatTime(run.started_at) + " · " + run.trigger), element("pre", run.text));
+          if (run.status === "succeeded") {
+            const open = element("button", "Open result chat", "button secondary");
+            open.addEventListener("click", () => openChat(run.conversation_id).catch(showError)); details.appendChild(open);
+          }
+          section.appendChild(details);
+        }
+        section.scrollIntoView({behavior:"smooth",block:"start"});
       }
 
       window.handleGoogleCredential = (response) => {
@@ -563,6 +750,7 @@
           empty.querySelector("h3").textContent = "Ready for IAM questions";
           empty.querySelector("p").textContent = "Try: Which users are riskiest, and why?";
         }
+        loadWorkspace().catch(showError);
         promptInput.focus();
       };
 
@@ -594,3 +782,4 @@
     </script>
   </body>
 </html>
+

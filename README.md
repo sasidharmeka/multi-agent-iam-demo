@@ -280,3 +280,16 @@ python -m unittest discover -s ui_tests -v
 
 Live Gemini, BigQuery, Google consent, and Gmail sending still require the deployment's actual
 Google configuration. Follow the manual verification sequence in [DEPLOYMENT.md](DEPLOYMENT.md).
+
+
+## Workspace update (v3.5)
+
+The browser UI now includes a dark workspace, saved conversations in the left sidebar,
+New Chat without losing previous conversations, chat renaming, and paginated history.
+Automations support create/edit, hourly/daily/weekly schedules with a time zone, pause/resume,
+Run Now, run history, and opening results as a conversation. Runs perform read-only analysis
+and deliver results in-app. Google sign-in and the existing reviewed email-send flow remain.
+
+Before deploying this update, complete the one-time `scripts/setup_workspace.sh` setup
+documented in [DEPLOYMENT.md](DEPLOYMENT.md#persistent-workspace-and-scheduled-automations-october-2026).
+The deployment workflow connects Firestore and a Cloud Scheduler OIDC dispatcher.

@@ -151,7 +151,7 @@ jobs:
             --min=0 \
             --max=1 \
             --no-allow-unauthenticated \
-            --set-env-vars="^|^GOOGLE_CLOUD_PROJECT=${GCP_PROJECT_ID}|GOOGLE_CLOUD_LOCATION=${GOOGLE_CLOUD_LOCATION}|GEMINI_MODEL=${GEMINI_MODEL}|BIGQUERY_PROJECT=${BIGQUERY_PROJECT}|BIGQUERY_DATASET=${BIGQUERY_DATASET}|QUERY_MAX_ROWS=${QUERY_MAX_ROWS}|QUERY_MAX_BYTES_BILLED=${QUERY_MAX_BYTES_BILLED}|QUERY_MAX_STEPS=${QUERY_MAX_STEPS}|VERIFY_GOOGLE_CHAT_TOKEN=true|GOOGLE_CHAT_AUDIENCE=https://pending.invalid/google-chat/events|ENABLE_WEB_UI=true|WEB_GOOGLE_CLIENT_ID=${WEB_GOOGLE_CLIENT_ID}|WEB_ANALYST_PRINCIPALS=${WEB_ANALYST_PRINCIPALS}|CHAT_ANALYST_PRINCIPALS=${CHAT_ANALYST_PRINCIPALS}|QUERY_DEFAULT_SCOPE=${QUERY_DEFAULT_SCOPE}" \
+            --set-env-vars="^|^GOOGLE_CLOUD_PROJECT=${GCP_PROJECT_ID}|GOOGLE_CLOUD_LOCATION=${GOOGLE_CLOUD_LOCATION}|GEMINI_MODEL=${GEMINI_MODEL}|BIGQUERY_PROJECT=${BIGQUERY_PROJECT}|BIGQUERY_DATASET=${BIGQUERY_DATASET}|QUERY_MAX_ROWS=${QUERY_MAX_ROWS}|QUERY_MAX_BYTES_BILLED=${QUERY_MAX_BYTES_BILLED}|QUERY_MAX_STEPS=${QUERY_MAX_STEPS}|VERIFY_GOOGLE_CHAT_TOKEN=true|GOOGLE_CHAT_AUDIENCE=https://pending.invalid/google-chat/events|ENABLE_WEB_UI=true|WEB_GOOGLE_CLIENT_ID=${WEB_GOOGLE_CLIENT_ID}|WEB_ANALYST_PRINCIPALS=${WEB_ANALYST_PRINCIPALS}|CHAT_ANALYST_PRINCIPALS=${CHAT_ANALYST_PRINCIPALS}|QUERY_DEFAULT_SCOPE=${QUERY_DEFAULT_SCOPE}|WORKSPACE_PERSISTENCE_ENABLED=true|FIRESTORE_CONVERSATIONS_ENABLED=true" \
             --quiet
 
       - name: Configure verified public endpoints
@@ -172,6 +172,33 @@ jobs:
             --no-invoker-iam-check \
             --quiet
 
+      - name: Connect scheduled automation dispatcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          service_url="$(gcloud run services describe "${CLOUD_RUN_SERVICE}" \
+            --project="${GCP_PROJECT_ID}" --region="${GCP_REGION}" --format='value(status.url)')"
+          endpoint="${service_url}/internal/automations/tick"
+          job="${CLOUD_RUN_SERVICE}-automation-dispatch"
+          command=create
+          if gcloud scheduler jobs describe "${job}" --project="${GCP_PROJECT_ID}" \
+              --location="${GCP_REGION}" >/dev/null 2>&1; then
+            command=update
+          fi
+          if ! gcloud scheduler jobs "${command}" http "${job}" \
+            --project="${GCP_PROJECT_ID}" --location="${GCP_REGION}" \
+            --schedule='* * * * *' --time-zone=UTC \
+            --uri="${endpoint}" --http-method=POST --message-body='{}' \
+            --oidc-service-account-email="${RUNTIME_SERVICE_ACCOUNT}" \
+            --oidc-token-audience="${endpoint}" --attempt-deadline=300s --quiet; then
+            echo "::error::Run scripts/setup_workspace.sh as a project administrator, then rerun deployment."
+            exit 1
+          fi
+          gcloud run services update "${CLOUD_RUN_SERVICE}" \
+            --project="${GCP_PROJECT_ID}" --region="${GCP_REGION}" \
+            --update-env-vars="AUTOMATION_SCHEDULER_AUDIENCE=${endpoint},AUTOMATION_SCHEDULER_SERVICE_ACCOUNT=${RUNTIME_SERVICE_ACCOUNT}" \
+            --quiet
+
       - name: Show endpoints and next steps
         shell: bash
         run: |
@@ -189,5 +216,8 @@ jobs:
             echo
             echo "Optional Google Chat endpoint: ${service_url}/google-chat/events"
             echo
+            echo "Persistent chat history: Firestore. Automation dispatcher: Cloud Scheduler (every minute)."
+            echo "Create an automation in the web UI, then use Run Now to test it."
             echo "No Cloud SQL instance or database secret is used by this version."
           } >> "${GITHUB_STEP_SUMMARY}"
+

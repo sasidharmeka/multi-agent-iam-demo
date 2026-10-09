@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     semantic_catalog_config: Path = REPOSITORY_ROOT / "config" / "semantic_catalog.yaml"
     policy_directory: Path = REPOSITORY_ROOT / "policies"
 
+    workspace_persistence_enabled: bool = False
+    automation_scheduler_audience: str = ""
+    automation_scheduler_service_account: str = ""
     firestore_conversations_enabled: bool = False
     conversation_max_sessions: int = Field(default=250, ge=1, le=5000)
     conversation_max_turns: int = Field(default=6, ge=1, le=20)
@@ -63,3 +66,4 @@ class Settings(BaseSettings):
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     return Settings()
+

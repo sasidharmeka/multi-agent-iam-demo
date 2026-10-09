@@ -1,6 +1,7 @@
 """Browser smoke tests with fictitious identity, evidence and email. No Google calls."""
 
 import json
+import os
 import unittest
 from pathlib import Path
 
@@ -29,7 +30,7 @@ class BrowserWorkflow(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.runtime = sync_playwright().start()
-        cls.browser = cls.runtime.chromium.launch()
+        cls.browser = cls.runtime.chromium.launch(executable_path=os.environ.get("CHROMIUM_EXECUTABLE"))
 
     @classmethod
     def tearDownClass(cls):
@@ -40,6 +41,9 @@ class BrowserWorkflow(unittest.TestCase):
         self.context = self.browser.new_context()
         self.page = self.context.new_page()
         self.requests = []
+        self.chats = {}
+        self.automations = {}
+        self.runs = {}
         self.page_errors = []
         self.page.on("pageerror", lambda error: self.page_errors.append(str(error)))
         self.page.add_init_script(GOOGLE_STUB)
@@ -49,6 +53,12 @@ class BrowserWorkflow(unittest.TestCase):
             self.page.get_by_placeholder("Ask anything about the IAM analytics data…")
         ).to_be_enabled()
 
+    def snapshot(self, name):
+        folder = os.environ.get("UI_SCREENSHOT_DIR")
+        if folder:
+            Path(folder).mkdir(parents=True, exist_ok=True)
+            self.page.screenshot(path=str(Path(folder) / (name + ".png")), full_page=True)
+
     def tearDown(self):
         self.context.close()
 
@@ -56,6 +66,54 @@ class BrowserWorkflow(unittest.TestCase):
         request = route.request
         if not request.url.startswith("http://localhost:8765"):
             route.abort()  # Never load the live Google client or call a real mailbox.
+            return
+        from urllib.parse import urlparse
+        path = urlparse(request.url).path
+        def reply(payload, status=200):
+            route.fulfill(status=status, content_type="application/json", body=json.dumps(payload))
+        if path == "/web/workspace":
+            reply({"persistent": True, "scheduler_enabled": True}); return
+        if path == "/web/conversations":
+            if request.method == "POST":
+                cid = "chat-" + str(len(self.chats) + 1)
+                self.chats[cid] = {"id": cid, "title": "New chat", "exchanges": []}
+                reply(self.chats[cid], 201)
+            else:
+                reply({"conversations": list(reversed(list(self.chats.values())))})
+            return
+        if path.startswith("/web/conversations/"):
+            item = self.chats[path.rsplit("/", 1)[-1]]
+            if request.method == "PATCH":
+                item["title"] = request.post_data_json["title"]
+            reply({**item, "next_before": None}); return
+        if path == "/web/automations":
+            if request.method == "POST":
+                aid = "task-" + str(len(self.automations) + 1)
+                self.automations[aid] = {**request.post_data_json, "id": aid,
+                                        "next_run": 1800000000, "last_status": "never run"}
+                reply(self.automations[aid], 201)
+            else:
+                reply({"automations": list(self.automations.values())})
+            return
+        if path.startswith("/web/automations/"):
+            aid = path.split("/")[3]
+            if path.endswith("/run"):
+                cid = "result-" + aid
+                self.chats[cid] = {"id": cid, "title": "Automation result", "exchanges": [
+                    {"question": self.automations[aid]["prompt"],
+                     "answer": {"text": "Scheduled risk analysis complete."}}
+                ]}
+                run = {"id": "run-1", "status": "succeeded", "conversation_id": cid,
+                       "text": "Scheduled risk analysis complete.", "trigger": "manual",
+                       "started_at": 1800000000}
+                self.runs[aid] = [run]; reply(run)
+            elif path.endswith("/runs"):
+                reply({"runs": self.runs.get(aid, [])})
+            elif request.method == "DELETE":
+                self.automations.pop(aid); reply({"archived": True})
+            else:
+                self.automations[aid].update(request.post_data_json)
+                reply(self.automations[aid])
             return
         if request.method == "GET":
             route.fulfill(
@@ -100,6 +158,11 @@ class BrowserWorkflow(unittest.TestCase):
         else:
             route.fulfill(status=404, body="Unknown test endpoint")
             return
+        if path == "/web/messages":
+            item = self.chats[data["conversation_id"]]
+            if item["title"] == "New chat":
+                item["title"] = data["text"][:80]
+            item["exchanges"].append({"question": data["text"], "answer": payload})
         route.fulfill(content_type="application/json", body=json.dumps(payload))
 
     def ask(self, text):
@@ -154,6 +217,52 @@ class BrowserWorkflow(unittest.TestCase):
         expect(self.page.get_by_text("Attachments (0)", exact=True)).to_be_visible()
         self.assertFalse(any(url.endswith("/send") for url, _ in self.requests))
 
+    def test_new_chat_history_reopen_and_reload(self):
+        self.ask("Who is riskiest?")
+        expect(self.page.get_by_role("button", name="Download this as Excel")).to_be_visible()
+        self.page.get_by_role("button", name="＋ New chat", exact=True).click()
+        expect(self.page.get_by_role("heading", name="What would you like to understand?")).to_be_visible()
+        history = self.page.get_by_role("navigation", name="Chat history")
+        expect(history.get_by_role("button", name="Who is riskiest?", exact=True)).to_be_visible()
+        self.ask("Explain access drift")
+        expect(self.page.get_by_role("button", name="Download this as Excel")).to_be_visible()
+        history.get_by_role("button", name="Who is riskiest?", exact=True).click()
+        expect(self.page.get_by_text("user12 has an observed risk score of 91.", exact=True)).to_be_visible()
+        self.assertNotEqual(self.requests[0][1]["conversation_id"], self.requests[1][1]["conversation_id"])
+        self.page.get_by_role("button", name="Rename chat", exact=True).click()
+        self.page.get_by_role("textbox", name="Chat title", exact=True).fill("My risk review")
+        self.page.get_by_role("button", name="Save title", exact=True).click()
+        expect(history.get_by_role("button", name="My risk review", exact=True)).to_be_visible()
+        self.page.reload()
+        expect(history.get_by_role("button", name="My risk review", exact=True)).to_be_visible()
+        expect(self.page.get_by_text("user12 has an observed risk score of 91.", exact=True)).to_be_visible()
+        self.snapshot("chat-history")
+        self.assertFalse(self.page_errors)
+
+    def test_create_edit_pause_run_automation_and_open_result(self):
+        self.page.get_by_role("button", name="◷ Automations", exact=True).click()
+        self.page.get_by_role("button", name="＋ Create automation", exact=True).click()
+        self.page.get_by_label("Name", exact=True).fill("Morning IAM review")
+        self.page.get_by_label("What should the agent analyse?", exact=True).fill("Summarise risk")
+        self.page.get_by_label("Frequency", exact=True).select_option("weekly")
+        self.page.get_by_label("Day", exact=True).select_option("4")
+        self.page.get_by_role("button", name="Save automation", exact=True).click()
+        expect(self.page.get_by_role("heading", name="Morning IAM review", exact=True)).to_be_visible()
+        self.page.get_by_role("button", name="Pause", exact=True).click()
+        expect(self.page.get_by_role("button", name="Resume", exact=True)).to_be_visible()
+        self.page.get_by_role("button", name="Edit", exact=True).click()
+        self.page.get_by_label("Name", exact=True).fill("Weekly IAM review")
+        self.page.get_by_role("button", name="Save automation", exact=True).click()
+        self.snapshot("automations")
+        self.page.get_by_role("button", name="Run now", exact=True).click()
+        expect(self.page.get_by_text("Scheduled risk analysis complete.", exact=True)).to_be_visible()
+        self.snapshot("automation-result")
+        self.page.get_by_role("button", name="Open result chat", exact=True).click()
+        expect(self.page.get_by_role("heading", name="Automation result", exact=True)).to_be_visible()
+        expect(self.page.locator("#messages").get_by_text("Scheduled risk analysis complete.", exact=True)).to_be_visible()
+        self.assertFalse(self.page_errors)
+
 
 if __name__ == "__main__":
     unittest.main()
+

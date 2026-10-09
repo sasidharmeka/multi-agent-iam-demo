@@ -36,6 +36,8 @@ from iam_agent.planner import QuestionPlanner
 from iam_agent.policy_rag import PolicyStore
 from iam_agent.reporting import ReportService, ReportStore
 from iam_agent.result_store import ResultStore
+from iam_agent.workspace import WorkspaceStore
+from iam_agent.workspace_api import workspace_router
 from iam_mcp.bigquery_executor import BigQueryExecutor
 from iam_mcp.catalog import SemanticCatalog
 from iam_mcp.compiler import QueryCompiler
@@ -55,6 +57,7 @@ class Container:
     report_store: ReportStore
     email_service: EmailService | None = None
     authorization: AuthorizationService | None = None
+    workspace: WorkspaceStore | None = None
 
 
 class WebMessageRequest(BaseModel):
@@ -152,6 +155,9 @@ def build_container(settings: Settings | None = None) -> Container:
         report_store=report_store,
         email_service=email_service,
         authorization=authorization,
+        workspace=WorkspaceStore(
+            settings.google_cloud_project, persistent=settings.workspace_persistence_enabled,
+        ),
     )
 
 
@@ -159,11 +165,13 @@ def create_app(container: Container | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.container = container or build_container()
+        if app.state.container.workspace is None:
+            app.state.container.workspace = WorkspaceStore()
         await app.state.container.mcp_client.initialize()
         yield
         await app.state.container.gemini.close()
 
-    app = FastAPI(title="Read-only IAM Analytics Agent", version="3.4.0", lifespan=lifespan)
+    app = FastAPI(title="Read-only IAM Analytics Agent", version="3.5.0", lifespan=lifespan)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, object]:
@@ -171,7 +179,7 @@ def create_app(container: Container | None = None) -> FastAPI:
         return {
             "status": "ok",
             "mode": "read-only",
-            "version": "3.4.0",
+            "version": "3.5.0",
             "revision": os.environ.get("K_REVISION", "local"),
             "mcp_tools": list(runtime.mcp_client.tool_names),
         }
@@ -181,6 +189,8 @@ def create_app(container: Container | None = None) -> FastAPI:
             return runtime.web_verifier.verify(authorization)
         except WebAuthenticationError as exc:
             raise HTTPException(status_code=401, detail="Invalid Google sign-in") from exc
+
+    app.include_router(workspace_router(lambda: app.state.container, web_identity))
 
     @app.get("/", response_class=HTMLResponse)
     async def web_ui() -> HTMLResponse:
@@ -216,7 +226,17 @@ def create_app(container: Container | None = None) -> FastAPI:
             },
             "space": {"name": "web-spaces/browser-demo"},
         }
-        return await runtime.chat.handle(event, include_reports=True)
+        response = await runtime.chat.handle(event, include_reports=True)
+        if runtime.authorization is not None:
+            try:
+                runtime.authorization.require_query(identity["email"])
+            except AuthorizationError as exc:
+                raise HTTPException(status_code=403, detail="Not authorized") from exc
+            await asyncio.to_thread(
+                runtime.workspace.append_exchange, identity["email"],
+                request.conversation_id, request.text, response,
+            )
+        return response
 
     async def email_identity(authorization: str | None) -> tuple[Container, str]:
         runtime: Container = app.state.container
@@ -292,3 +312,4 @@ def create_app(container: Container | None = None) -> FastAPI:
         return await runtime.chat.handle(event)
 
     return app
+

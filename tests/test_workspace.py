@@ -1,0 +1,216 @@
+from __future__ import annotations
+
+import asyncio
+import time
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from test_web_api import FakeChatVerifier, FakeGemini, FakeMCP
+
+from iam_agent.api import Container, create_app
+from iam_agent.authentication import WebAuthenticationError, verify_scheduler_token
+from iam_agent.authorization import AuthorizationService, PrincipalGrant
+from iam_agent.config import Settings
+from iam_agent.models import UserRole
+from iam_agent.reporting import ReportStore
+from iam_agent.workspace import WorkspaceStore
+from iam_agent.workspace_api import AutomationInput, next_occurrence, run_automation
+
+OWNER = "analyst@example.com"
+OTHER = "other@example.com"
+
+
+class Identity:
+    def verify(self, header):
+        if header not in {"Bearer owner", "Bearer other"}:
+            raise WebAuthenticationError("Invalid identity")
+        return {"email": OWNER if header == "Bearer owner" else OTHER, "name": "Analyst"}
+
+
+class Analyst:
+    def __init__(self):
+        self.calls = []
+        self.fail = False
+
+    async def answer(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.fail:
+            raise RuntimeError("Simulated dependency failure")
+        return SimpleNamespace(answer=SimpleNamespace(
+            answer="Risk analysis result", key_findings=[], sources=[], caveats=[],
+        ))
+
+
+class Chat:
+    def __init__(self):
+        self.orchestrator = Analyst()
+
+    async def handle(self, event, *, include_reports=False):
+        return {"text": "Answer for " + event["message"]["text"]}
+
+
+@pytest.fixture
+def runtime():
+    return Container(
+        settings=Settings(_env_file=None), gemini=FakeGemini(), verifier=FakeChatVerifier(),
+        web_verifier=Identity(), mcp_client=FakeMCP(), chat=Chat(), report_store=ReportStore(),
+        workspace=WorkspaceStore(), authorization=AuthorizationService([
+            PrincipalGrant(principal=owner, role=UserRole.ANALYST, scope="/company")
+            for owner in (OWNER, OTHER)
+        ]),
+    )
+
+
+@pytest.fixture
+def client(runtime):
+    with TestClient(create_app(runtime), headers={"Authorization": "Bearer owner"}) as value:
+        yield value
+
+
+def test_new_chat_preserves_history_and_owner_isolation(client):
+    first = client.post("/web/conversations", json={}).json()["id"]
+    client.post("/web/messages", json={"text": "First question", "conversation_id": first})
+    second = client.post("/web/conversations", json={}).json()["id"]
+    assert first != second
+    assert len(client.get("/web/conversations").json()["conversations"]) == 2
+    history = client.get(f"/web/conversations/{first}").json()
+    assert history["exchanges"][0]["question"] == "First question"
+    assert history["exchanges"][0]["answer"]["text"] == "Answer for First question"
+    assert client.get(f"/web/conversations/{second}").json()["exchanges"] == []
+    other = {"Authorization": "Bearer other"}
+    assert client.get(f"/web/conversations/{first}", headers=other).status_code == 404
+    assert client.get("/web/conversations", headers=other).json()["conversations"] == []
+    assert client.patch(f"/web/conversations/{first}", json={"title": "Private"},
+                        headers=other).status_code == 404
+    assert client.patch(f"/web/conversations/{first}", json={"title": "Renamed"}).status_code == 200
+    assert client.get(f"/web/conversations/{first}").json()["title"] == "Renamed"
+
+
+def test_workspace_requires_authentication_and_rejects_owner_injection(client):
+    assert client.get("/web/conversations", headers={"Authorization": "bad"}).status_code == 401
+    response = client.post("/web/automations", json={"name": "Task", "prompt": "Risk",
+                                                   "owner": OTHER})
+    assert response.status_code == 422
+    assert client.post("/internal/automations/tick").status_code == 401
+
+
+def test_pagination_preserves_all_exchanges_and_no_credentials(runtime, client):
+    for n in range(63):
+        runtime.workspace.append_exchange(OWNER, "long", f"Question {n}", {
+            "text": f"Answer {n}", "email_draft": {"body": "Draft", "access_token": "secret",
+                                                    "review_token": "private"},
+        })
+    last = client.get("/web/conversations/long").json()
+    assert len(last["exchanges"]) == 50
+    previous = client.get("/web/conversations/long", params={"before": last["next_before"]}).json()
+    assert len(previous["exchanges"]) == 13
+    assert previous["exchanges"][0]["question"] == "Question 0"
+    assert "secret" not in str(last) and "private" not in str(last)
+
+
+def test_automation_lifecycle_and_analysis_only_execution(runtime, client):
+    spec = {"name": "Daily risks", "prompt": "Summarise identity risk", "timezone": "Asia/Kolkata"}
+    response = client.post("/web/automations", json=spec)
+    assert response.status_code == 201
+    item = response.json()
+    assert item["next_run"] > time.time()
+    path = "/web/automations/" + item["id"]
+    assert client.post(path + "/run", headers={"Authorization": "Bearer other"}).status_code == 404
+    run = client.post(path + "/run").json()
+    assert run["status"] == "succeeded"
+    assert runtime.chat.orchestrator.calls[0]["allow_actions"] is False
+    assert runtime.chat.orchestrator.calls[0]["actor"].principal == OWNER
+    assert client.get(path + "/runs").json()["runs"][0]["text"] == "Risk analysis result"
+    assert client.get("/web/conversations/" + run["conversation_id"]).status_code == 200
+    paused = client.put(path, json={**spec, "enabled": False}).json()
+    assert paused["next_run"] is None
+    assert runtime.workspace.due(time.time() + 999999) == []
+    assert client.post(path + "/run").json()["status"] == "succeeded"
+    assert client.put(path, json={**spec, "enabled": True}).json()["next_run"] > time.time()
+    assert client.delete(path).status_code == 200
+    assert client.get("/web/automations").json()["automations"] == []
+    assert client.post(path + "/run").status_code == 404
+
+
+def test_invalid_schedule_and_failed_run_are_visible(runtime, client):
+    spec = {"name": "Risk", "prompt": "Analyse risk"}
+    for extra in ({"timezone": "not/a/timezone"}, {"time": "25:10"}, {"weekday": 7},
+                  {"frequency": "every second"}, {"name": "   "}):
+        assert client.post("/web/automations", json={**spec, **extra}).status_code == 422
+    item = client.post("/web/automations", json=spec).json()
+    runtime.chat.orchestrator.fail = True
+    run = client.post(f"/web/automations/{item['id']}/run").json()
+    assert run["status"] == "failed"
+    assert "Simulated" not in run["text"]
+    saved = runtime.workspace.get("automations", OWNER, item["id"])
+    assert saved["lease_until"] == 0
+    assert saved["last_status"] == "failed"
+
+
+@pytest.mark.parametrize(("frequency", "expected"), [
+    ("hourly", "2026-10-09T14:00:00+00:00"),
+    ("daily", "2026-10-10T03:30:00+00:00"),
+    ("weekly", "2026-10-12T03:30:00+00:00"),
+])
+def test_schedule_calculation(frequency, expected):
+    spec = AutomationInput(name="Test", prompt="Risk", frequency=frequency).model_dump()
+    now = datetime(2026, 10, 9, 13, tzinfo=UTC).timestamp()
+    assert datetime.fromtimestamp(next_occurrence(spec, now), UTC).isoformat() == expected
+
+
+def test_dst_gap_is_skipped():
+    spec = AutomationInput(name="Test", prompt="Risk", time="02:30",
+                           timezone="America/New_York").model_dump()
+    now = datetime(2026, 3, 8, 6, tzinfo=UTC).timestamp()
+    assert datetime.fromtimestamp(next_occurrence(spec, now), UTC).isoformat() == \
+        "2026-03-09T06:30:00+00:00"
+
+
+async def test_concurrent_run_claim_and_scheduled_advance(runtime):
+    spec = AutomationInput(name="Risk", prompt="Risk").model_dump()
+    runtime.workspace.put("automations", OWNER, "task", {**spec, "next_run": time.time() - 1})
+    gate = asyncio.Event()
+    original = runtime.chat.orchestrator.answer
+
+    async def blocking(**kwargs):
+        await gate.wait()
+        return await original(**kwargs)
+
+    runtime.chat.orchestrator.answer = blocking
+    task = asyncio.create_task(run_automation(runtime, OWNER, "task", scheduled=True))
+    for _ in range(100):
+        if runtime.workspace.get("automations", OWNER, "task").get("lease_until"):
+            break
+        await asyncio.sleep(.01)
+    with pytest.raises(Exception, match="409"):
+        await run_automation(runtime, OWNER, "task", scheduled=True)
+    with pytest.raises(ValueError, match="running"):
+        runtime.workspace.update_automation(OWNER, "task", {"enabled": False})
+    assert runtime.workspace.due(time.time()) == []
+    gate.set()
+    assert (await task)["status"] == "succeeded"
+    assert len(runtime.chat.orchestrator.calls) == 1
+
+
+def test_scheduler_checks_audience_and_service_account(monkeypatch):
+    from google.oauth2 import id_token
+
+    settings = Settings(automation_scheduler_audience="https://service/internal/automations/tick",
+                        automation_scheduler_service_account="scheduler@example.iam.gserviceaccount.com",
+                        _env_file=None)
+    seen = []
+
+    def verify(token, request, audience):
+        seen.append(audience)
+        return {"email": settings.automation_scheduler_service_account, "email_verified": True}
+
+    monkeypatch.setattr(id_token, "verify_oauth2_token", verify)
+    verify_scheduler_token(settings, "Bearer test")
+    assert seen == [settings.automation_scheduler_audience]
+    monkeypatch.setattr(id_token, "verify_oauth2_token", lambda *a: {
+        "email": "intruder@example.com", "email_verified": True,
+    })
+    with pytest.raises(PermissionError):
+        verify_scheduler_token(settings, "Bearer test")
