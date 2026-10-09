@@ -13,14 +13,19 @@ Status: **in progress**. This document describes proposed work, not deployed fun
 
 - [x] Improve ActionResolver prompt for typo-heavy requests and contextual references (initial prompt-only change; **not** complete typo support).
 - [ ] Add routing regression tests for misspellings, shortened email drafts, follow-up explanations, and exports.
-- [ ] Design Firestore schema under verified user identity, with separate conversation IDs, message IDs, timestamps, owner checks, and bounded reads.
-- [ ] Implement persistent conversation CRUD and pagination, with authorization enforced server-side.
+- [x] Add an initial Firestore-backed store with owner-scoped hashed document paths and bounded reads; **not yet production-validated**.
+- [ ] Complete Firestore schema and lifecycle design (stable message IDs, active state, tag indexes, pagination, ownership tests).
+- [ ] Complete persistent conversation CRUD, pagination, and server-side authorization for all new endpoints (currently only get/append/list backend methods exist).
 - [ ] Add tags (domains, topics, entities, concepts, intents) validated against the semantic catalog; store message and conversation tags.
 - [ ] Retrieve recent turns plus relevant tagged history, bound context size, and preserve active entities/time filters/last result.
 - [ ] Route selected context to resolver, retriever, planner, and answerer.
 - [ ] Implement conversation sidebar: list, create, reopen, rename, continue; do not mix owners.
 - [ ] Handle missing/expired result references explicitly. Do not assume persistence of conversation text makes short-lived report bytes permanent.
 - [ ] Test concurrent writes, replay, authorization isolation, cost/latency, and Cloud Run restarts.
+
+## Implementation note
+
+The Firestore backend is opt-in with `FIRESTORE_CONVERSATIONS_ENABLED=true`. Enabling it requires Firestore database provisioning and Cloud Run runtime permissions; do not enable in production until migration, owner-isolation tests, concurrency behavior, and end-to-end tests pass. This branch is **not deployed**.
 
 ## Stage B — Scheduled automations
 
