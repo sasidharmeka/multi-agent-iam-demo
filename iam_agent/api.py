@@ -26,9 +26,9 @@ from iam_agent.authorization import AuthorizationError, AuthorizationService, Id
 from iam_agent.chat import GoogleChatHandler
 from iam_agent.config import Settings, get_settings
 from iam_agent.conversation import ConversationStore
-from iam_agent.firestore_conversation import FirestoreConversationStore
 from iam_agent.conversation_actions import ConversationActions
 from iam_agent.email_service import EmailError, EmailService
+from iam_agent.firestore_conversation import FirestoreConversationStore
 from iam_agent.gemini import GeminiClient
 from iam_agent.mcp_client import IAMEvidenceMCPClient
 from iam_agent.orchestrator import IAMOrchestrator
