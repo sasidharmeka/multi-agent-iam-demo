@@ -13,3 +13,5 @@ reportlab>=4.2,<5
 python-pptx>=1.0,<2
 httpx>=0.28,<1
 google-cloud-firestore>=2.19,<3
+tzdata>=2025.2
+

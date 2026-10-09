@@ -64,6 +64,9 @@ class AutomationInput(BaseModel):
     @field_validator("timezone")
     @classmethod
     def valid_zone(cls, value):
+        value = value.strip()
+        if value == "Asia/Calcutta":
+            value = "Asia/Kolkata"
         try:
             ZoneInfo(value)
         except (ZoneInfoNotFoundError, ValueError) as exc:

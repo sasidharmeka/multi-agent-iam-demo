@@ -168,6 +168,25 @@ def test_dst_gap_is_skipped():
         "2026-03-09T06:30:00+00:00"
 
 
+@pytest.mark.parametrize("zone", ["Asia/Kolkata", "Asia/Calcutta", " Asia/Kolkata "])
+def test_browser_timezone_without_system_timezone_database(zone):
+    import zoneinfo
+
+    original_path = zoneinfo.TZPATH
+    try:
+        # A slim deployment image must work using the packaged tzdata alone.
+        zoneinfo.reset_tzpath(())
+        zoneinfo.ZoneInfo.clear_cache()
+        spec = AutomationInput(name="Review", prompt="Risk", timezone=zone).model_dump()
+        assert spec["timezone"] == "Asia/Kolkata"
+        now = datetime(2026, 10, 9, 13, tzinfo=UTC).timestamp()
+        expected = datetime(2026, 10, 10, 3, 30, tzinfo=UTC).timestamp()
+        assert next_occurrence(spec, now) == expected
+    finally:
+        zoneinfo.reset_tzpath(original_path)
+        zoneinfo.ZoneInfo.clear_cache()
+
+
 async def test_concurrent_run_claim_and_scheduled_advance(runtime):
     spec = AutomationInput(name="Risk", prompt="Risk").model_dump()
     runtime.workspace.put("automations", OWNER, "task", {**spec, "next_run": time.time() - 1})
