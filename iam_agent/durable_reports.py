@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from uuid import uuid4
 
 from google.cloud import storage
 
