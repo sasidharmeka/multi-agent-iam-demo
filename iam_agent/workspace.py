@@ -86,6 +86,8 @@ class WorkspaceStore:
             }
             for field in ("available_attachments", "attachment_ids"):
                 answer["saved_draft"][field] = copy.deepcopy(draft.get(field, []))
+            if response.get("approval_id"):
+                answer["saved_draft"]["approval_id"] = response["approval_id"]
         exchange = {"id": uuid4().hex, "created_at": time.time(),
                     "question": question, "answer": answer}
         if self.persistent:
