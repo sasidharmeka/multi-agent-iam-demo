@@ -268,9 +268,12 @@ def create_app(container: Container | None = None) -> FastAPI:
         authorization: str | None = Header(default=None),
     ) -> dict:
         runtime, owner = await email_identity(authorization)
-        approval_id = await runtime.email_service.approval_for(draft_id, owner)
-        if approval_id and not request.confirmed:
-            raise HTTPException(409, "Explicit confirmation is required")
+        try:
+            approval_id = await runtime.email_service.approval_for(
+                draft_id, owner, request.review_token, request.confirmed,
+            )
+        except EmailError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
         if approval_id:
             if runtime.workspace is None:
                 raise HTTPException(503, "Approval storage is unavailable")
