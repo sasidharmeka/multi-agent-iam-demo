@@ -268,13 +268,44 @@ def create_app(container: Container | None = None) -> FastAPI:
         authorization: str | None = Header(default=None),
     ) -> dict:
         runtime, owner = await email_identity(authorization)
+        approval_id = await runtime.email_service.approval_for(draft_id, owner)
+        if approval_id and not request.confirmed:
+            raise HTTPException(409, "Explicit confirmation is required")
+        if approval_id:
+            if runtime.workspace is None:
+                raise HTTPException(503, "Approval storage is unavailable")
+            try:
+                await asyncio.to_thread(
+                    runtime.workspace.transition_approval,
+                    owner, approval_id, "pending", "sending",
+                )
+            except ValueError as exc:
+                raise HTTPException(409, "Approval is no longer pending") from exc
         try:
-            return await runtime.email_service.send(
+            result = await runtime.email_service.send(
                 draft_id=draft_id, owner=owner, review_token=request.review_token,
                 confirmed=request.confirmed, access_token=request.access_token.get_secret_value(),
             )
         except EmailError as exc:
+            if approval_id:
+                await asyncio.to_thread(
+                    runtime.workspace.transition_approval,
+                    owner, approval_id, "sending", "needs_review",
+                )
             raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+        except BaseException:
+            if approval_id:
+                await asyncio.to_thread(
+                    runtime.workspace.transition_approval,
+                    owner, approval_id, "sending", "uncertain",
+                )
+            raise
+        if approval_id:
+            await asyncio.to_thread(
+                runtime.workspace.transition_approval,
+                owner, approval_id, "sending", "sent",
+            )
+        return result
 
     @app.get("/web/reports/{report_id}")
     async def download_report(
