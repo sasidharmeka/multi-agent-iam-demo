@@ -27,6 +27,7 @@ from iam_agent.chat import GoogleChatHandler
 from iam_agent.config import Settings, get_settings
 from iam_agent.conversation import ConversationStore
 from iam_agent.conversation_actions import ConversationActions
+from iam_agent.durable_reports import DurableReportStore
 from iam_agent.email_service import EmailError, EmailService
 from iam_agent.firestore_conversation import FirestoreConversationStore
 from iam_agent.gemini import GeminiClient
@@ -115,7 +116,13 @@ def build_container(settings: Settings | None = None) -> Container:
         executor=BigQueryExecutor(settings),
     )
     mcp_client = IAMEvidenceMCPClient(create_mcp_server(evidence_service))
-    report_store = ReportStore()
+    report_store = (
+        DurableReportStore(
+            settings.reports_gcs_bucket, project=settings.google_cloud_project,
+        )
+        if settings.reports_gcs_bucket
+        else ReportStore()
+    )
     report_service = ReportService(report_store)
     email_service = EmailService(report_store)
     store_type = (
