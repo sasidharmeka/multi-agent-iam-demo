@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from iam_agent.email_service import EmailService
-from test_workspace import OTHER, OWNER
+from test_workspace import OTHER, OWNER, client, runtime  # noqa: F401
 
 
 class Sender:
