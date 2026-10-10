@@ -206,3 +206,31 @@ class WorkspaceStore:
                 item = update(self.get("automations", owner, item_id))
                 if item:
                     self.put("automations", owner, item_id, item)
+
+    def transition_approval(self, owner, approval_id, expected, target):
+        """Conditional state change; concurrent clicks cannot both resolve an approval."""
+        owner = owner.casefold()
+
+        def transition(item):
+            if not item or item.get("owner") != owner or item.get("state") != expected:
+                raise ValueError("Approval was already resolved or is unavailable")
+            item["state"] = target
+            item["updated_at"] = time.time()
+            return item
+
+        if self.persistent:
+            from google.cloud import firestore
+
+            ref = self._ref("approvals", owner, approval_id)
+
+            @firestore.transactional
+            def update(transaction):
+                snapshot = ref.get(transaction=transaction)
+                item = transition(snapshot.to_dict() if snapshot.exists else None)
+                transaction.set(ref, item)
+                return item
+
+            return update(self.client.transaction())
+        with self._lock:
+            item = transition(self.get("approvals", owner, approval_id))
+            return self.put("approvals", owner, approval_id, item)
