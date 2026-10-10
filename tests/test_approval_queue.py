@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from test_workspace import OTHER, OWNER
+
 from iam_agent.email_service import EmailService
-from test_workspace import OTHER, OWNER, client, runtime  # noqa: F401
+
+pytest_plugins = ("test_workspace",)
 
 
 class Sender:
