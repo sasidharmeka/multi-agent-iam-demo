@@ -141,6 +141,27 @@ async def run_automation(runtime, owner, item_id, *, scheduled=False):
                                 f"{item['name']} · {datetime.now(UTC):%d %b %H:%M} UTC")
         await asyncio.to_thread(store.append_exchange, owner, conversation_id,
                                 item["prompt"], payload)
+        if template:
+            approval = {
+                "automation_id": item_id,
+                "run_id": run_id,
+                "conversation_id": conversation_id,
+                "state": "pending",
+                "created_at": time.time(),
+                "updated_at": time.time(),
+                "recipient": template["recipient"],
+                "subject": template["subject"],
+                "body": payload["email_draft"]["body"],
+                "source_question": item["prompt"],
+                "available_attachments": payload["email_draft"]["available_attachments"],
+                "attachment_ids": payload["email_draft"]["attachment_ids"],
+                "review_required": True,
+            }
+            approval_id = uuid4().hex
+            await asyncio.to_thread(
+                store.put, "approvals", owner, approval_id, approval,
+            )
+            result["approval_id"] = approval_id
         result.update(status="succeeded", text=payload["text"])
     except Exception:
         logger.exception("Automation run failed: %s", run_id)
@@ -236,6 +257,59 @@ def workspace_router(get_runtime, verify_identity):
                            for r in saved.get("available_attachments", [])],
                 selected_ids=saved.get("attachment_ids", []),
                 source_question=saved.get("source_question", ""),
+            )
+        except EmailError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+
+    @router.get("/web/approvals")
+    async def approvals(authorization: str | None = Header(default=None)):
+        runtime, owner = await access(authorization)
+        items = await asyncio.to_thread(runtime.workspace.list, "approvals", owner)
+        visible = [public(i) for i in items if i.get("state") == "pending"]
+        return {"approvals": visible, "pending_count": len(visible)}
+
+    @router.post("/web/approvals/{approval_id}/reject")
+    async def reject_approval(
+        approval_id: str, authorization: str | None = Header(default=None),
+    ):
+        runtime, owner = await access(authorization)
+        await existing(runtime.workspace, "approvals", owner, approval_id)
+        try:
+            item = await asyncio.to_thread(
+                runtime.workspace.transition_approval,
+                owner, approval_id, "pending", "rejected",
+            )
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return public(item)
+
+    @router.post("/web/approvals/{approval_id}/prepare")
+    async def prepare_approval(
+        approval_id: str, authorization: str | None = Header(default=None),
+    ):
+        runtime, owner = await access(authorization)
+        approval = await existing(runtime.workspace, "approvals", owner, approval_id)
+        if approval.get("state") != "pending":
+            raise HTTPException(409, "This approval is no longer pending")
+        if runtime.email_service is None:
+            raise HTTPException(503, "Email is not configured")
+        try:
+            return await runtime.email_service.create(
+                owner=owner,
+                conversation_key=(
+                    f"web-spaces/browser-demo:{approval['conversation_id']}:{owner}"
+                ),
+                content=EmailContent(
+                    subject=approval["subject"], body=approval["body"],
+                ),
+                recipient=approval["recipient"],
+                available=[
+                    ReportDescriptor.model_validate(r)
+                    for r in approval["available_attachments"]
+                ],
+                selected_ids=approval["attachment_ids"],
+                source_question=approval["source_question"],
+                approval_id=approval_id,
             )
         except EmailError as exc:
             raise HTTPException(exc.status, str(exc)) from exc
