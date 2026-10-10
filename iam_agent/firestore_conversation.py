@@ -10,6 +10,7 @@ from datetime import datetime
 
 from google.cloud import firestore
 
+from iam_agent.conversation import select_context
 from iam_agent.models import ConversationTurn
 
 
@@ -38,10 +39,10 @@ class FirestoreConversationStore:
         conv_ref = owner_ref.collection("conversations").document(_digest(conversation))
         return principal, conversation, conv_ref
 
-    async def get(self, key: str) -> list[ConversationTurn]:
-        return await asyncio.to_thread(self._get_sync, key)
+    async def get(self, key: str, query: str = "") -> list[ConversationTurn]:
+        return await asyncio.to_thread(self._get_sync, key, query)
 
-    def _get_sync(self, key: str) -> list[ConversationTurn]:
+    def _get_sync(self, key: str, query: str = "") -> list[ConversationTurn]:
         principal, _, ref = self._refs(key)
         snapshot = ref.get()
         if not snapshot.exists:
@@ -52,11 +53,11 @@ class FirestoreConversationStore:
         docs = (
             ref.collection("turns")
             .order_by("created_at", direction=firestore.Query.DESCENDING)
-            .limit(self.max_turns)
+            .limit(min(max(self.max_turns * 10, 40), 150))
             .stream()
         )
         turns = [ConversationTurn.model_validate(d.to_dict()["turn"]) for d in docs]
-        return list(reversed(turns))
+        return select_context(list(reversed(turns)), query, self.max_turns)
 
     async def append(self, key: str, turn: ConversationTurn) -> None:
         await asyncio.to_thread(self._append_sync, key, turn)
@@ -83,6 +84,8 @@ class FirestoreConversationStore:
                 "turn": turn.model_dump(mode="json"),
                 "domains": [str(d) for d in turn.domains],
                 "entities": turn.entities[:30],
+                "topics": turn.topics[:30],
+                "intents": turn.intents[:8],
             },
         )
         batch.commit()
