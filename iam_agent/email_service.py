@@ -187,6 +187,10 @@ class EmailService:
             self._drafts[item.draft_id] = item
             return self._view(item)
 
+    async def approval_for(self, draft_id: str, owner: str) -> str:
+        async with self._lock:
+            return self._get(draft_id, owner).approval_id
+
     async def preview(
         self, *, draft_id: str, owner: str, recipient: str, subject: str, body: str,
         attachment_ids: list[str],
