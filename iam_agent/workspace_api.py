@@ -137,10 +137,6 @@ async def run_automation(runtime, owner, item_id, *, scheduled=False):
                 "attachment_ids": [r.report_id for r in answer.reports],
             }
             payload["text"] += "\n\nEmail draft prepared for review. Nothing has been sent."
-        await asyncio.to_thread(store.create_conversation, owner, conversation_id,
-                                f"{item['name']} · {datetime.now(UTC):%d %b %H:%M} UTC")
-        await asyncio.to_thread(store.append_exchange, owner, conversation_id,
-                                item["prompt"], payload)
         if template:
             approval = {
                 "automation_id": item_id,
@@ -161,7 +157,15 @@ async def run_automation(runtime, owner, item_id, *, scheduled=False):
             await asyncio.to_thread(
                 store.put, "approvals", owner, approval_id, approval,
             )
+            payload["approval_id"] = approval_id
             result["approval_id"] = approval_id
+        await asyncio.to_thread(
+            store.create_conversation, owner, conversation_id,
+            f"{item['name']} · {datetime.now(UTC):%d %b %H:%M} UTC",
+        )
+        await asyncio.to_thread(
+            store.append_exchange, owner, conversation_id, item["prompt"], payload,
+        )
         result.update(status="succeeded", text=payload["text"])
     except Exception:
         logger.exception("Automation run failed: %s", run_id)
@@ -247,6 +251,11 @@ def workspace_router(get_runtime, verify_identity):
             raise HTTPException(404, "Saved draft not found in recent history")
         if not runtime.email_service:
             raise HTTPException(503, "Email is not configured")
+        approval_id = saved.get("approval_id", "")
+        if approval_id:
+            approval = await existing(runtime.workspace, "approvals", owner, approval_id)
+            if approval.get("state") != "pending":
+                raise HTTPException(409, "The associated email approval is not pending")
         try:
             return await runtime.email_service.create(
                 owner=owner,
@@ -257,6 +266,7 @@ def workspace_router(get_runtime, verify_identity):
                            for r in saved.get("available_attachments", [])],
                 selected_ids=saved.get("attachment_ids", []),
                 source_question=saved.get("source_question", ""),
+                approval_id=approval_id,
             )
         except EmailError as exc:
             raise HTTPException(exc.status, str(exc)) from exc
