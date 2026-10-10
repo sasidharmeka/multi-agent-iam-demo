@@ -23,4 +23,15 @@ gcloud projects add-iam-policy-binding "${GCP_PROJECT_ID}" \
 gcloud iam service-accounts add-iam-policy-binding "${RUNTIME_SERVICE_ACCOUNT}" \
   --project="${GCP_PROJECT_ID}" --member="serviceAccount:${DEPLOY_SERVICE_ACCOUNT}" \
   --role=roles/iam.serviceAccountUser --condition=None --quiet
+if [[ -n "${REPORTS_GCS_BUCKET:-}" ]]; then
+  # A private bucket is required for durable scheduled report attachments.
+  if ! gcloud storage buckets describe "gs://${REPORTS_GCS_BUCKET}" >/dev/null 2>&1; then
+    gcloud storage buckets create "gs://${REPORTS_GCS_BUCKET}" \
+      --project="${GCP_PROJECT_ID}" --location="${GCP_REGION}" \
+      --uniform-bucket-level-access
+  fi
+  gcloud storage buckets add-iam-policy-binding "gs://${REPORTS_GCS_BUCKET}" \
+    --member="serviceAccount:${RUNTIME_SERVICE_ACCOUNT}" \
+    --role="roles/storage.objectAdmin"
+fi
 printf '%s\n' 'Workspace services are ready. Run the Deploy read-only IAM agent workflow next.'
