@@ -37,8 +37,10 @@ def select_context(
     scored = sorted(
         enumerate(older), key=lambda pair: (relevance(pair[1]), pair[0]), reverse=True,
     )
-    matches = [index for index, turn in scored if relevance(turn) > 0]
-    relevant = [older[index] for index in sorted(matches[:max_turns - recent_count])]
+    if not scored or relevance(scored[0][1]) == 0:
+        return turns[-max_turns:]
+    selected = scored[:max_turns - recent_count]
+    relevant = [older[index] for index in sorted(index for index, _ in selected)]
     return relevant + recent
 
 
