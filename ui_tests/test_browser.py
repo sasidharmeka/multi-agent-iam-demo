@@ -44,6 +44,7 @@ class BrowserWorkflow(unittest.TestCase):
         self.chats = {}
         self.automations = {}
         self.runs = {}
+        self.approvals = {}
         self.page_errors = []
         self.page.on("pageerror", lambda error: self.page_errors.append(str(error)))
         self.page.add_init_script(GOOGLE_STUB)
@@ -86,6 +87,35 @@ class BrowserWorkflow(unittest.TestCase):
             if request.method == "PATCH":
                 item["title"] = request.post_data_json["title"]
             reply({**item, "next_before": None}); return
+        if path == "/web/approvals":
+            pending = [
+                {**item, "id": key} for key, item in self.approvals.items()
+                if item["state"] == "pending"
+            ]
+            reply({"approvals": pending, "pending_count": len(pending)})
+            return
+        if path.startswith("/web/approvals/"):
+            aid = path.split("/")[3]
+            if aid not in self.approvals:
+                reply({"detail": "Not found"}, 404)
+            elif path.endswith("/reject"):
+                self.approvals[aid]["state"] = "rejected"
+                reply(self.approvals[aid])
+            elif path.endswith("/prepare"):
+                item = self.approvals[aid]
+                reply({
+                    "draft_id": "fixture-draft",
+                    "approval_id": aid,
+                    "state": "draft",
+                    "subject": item["subject"],
+                    "body": item["body"],
+                    "recipient": item["recipient"],
+                    "available_attachments": [],
+                    "attachment_ids": [],
+                })
+            else:
+                reply({"detail": "Unknown endpoint"}, 404)
+            return
         if path == "/web/automations":
             if request.method == "POST":
                 aid = "task-" + str(len(self.automations) + 1)
@@ -307,3 +337,20 @@ class BrowserWorkflow(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_pending_approval_badge_and_reject(self):
+        self.approvals["pending-1"] = {
+            "state": "pending",
+            "subject": "Weekly risk report",
+            "recipient": "manager@example.com",
+            "body": "Please review.",
+            "source_question": "Review privileged access",
+        }
+        self.page.get_by_role("button", name="◷ Automations", exact=True).click()
+        expect(self.page.locator("#approvals-badge")).to_have_text("1")
+        expect(self.page.get_by_role("button", name="Review email")).to_be_visible()
+        self.page.on("dialog", lambda dialog: dialog.accept())
+        self.page.get_by_role("button", name="Reject", exact=True).click()
+        expect(self.page.locator("#approvals-badge")).to_be_hidden()
+        self.assertEqual(self.approvals["pending-1"]["state"], "rejected")
+        self.assertFalse(self.page_errors)

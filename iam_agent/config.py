@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     semantic_catalog_config: Path = REPOSITORY_ROOT / "config" / "semantic_catalog.yaml"
     policy_directory: Path = REPOSITORY_ROOT / "policies"
 
+    reports_gcs_bucket: str = ""
     workspace_persistence_enabled: bool = False
     automation_scheduler_audience: str = ""
     automation_scheduler_service_account: str = ""

@@ -22,6 +22,9 @@
       .mark { width:38px; height:38px; display:grid; place-items:center; border-radius:12px; background:#a8e5c018; border:1px solid #a8e5c038; color:var(--brand); font-size:12px; font-weight:800; }
       h1 { margin:0; font-size:17px; font-weight:650; letter-spacing:-.4px; }
       aside p { margin:3px 0 0; color:var(--muted); font-size:12px; }
+      .approval-badge { display:inline-flex; margin-left:8px; padding:2px 7px; border-radius:16px; background:#c94545; color:white; font-size:12px; font-weight:800; }
+      #approval-queue { margin:0 0 26px; padding:18px; border:1px solid var(--line); border-radius:14px; }
+      #approval-queue h3 { margin:0 0 8px; }
       .nav-actions { display:grid; gap:7px; }
       .nav-actions button { text-align:left; padding:12px 14px; border:1px solid transparent; border-radius:10px; color:var(--ink); background:transparent; }
       .nav-actions button[aria-pressed="true"] { background:#222d26; border-color:#344b3c; color:var(--brand); }
@@ -119,7 +122,7 @@
         <nav class="nav-actions" aria-label="Workspace">
           <button type="button" id="new-chat" disabled>＋ New chat</button>
           <button type="button" id="chat-tab" aria-pressed="true">◌ Chat</button>
-          <button type="button" id="automations-tab" aria-pressed="false">◷ Automations</button>
+          <button type="button" id="automations-tab" aria-pressed="false">◷ Automations <span id="approvals-badge" class="approval-badge" aria-hidden="true" hidden>0</span></button>
         </nav>
         <div class="eyebrow">Recent chats</div>
         <nav id="chat-history" class="history" aria-label="Chat history"><p>Sign in to see your conversations.</p></nav>
@@ -149,6 +152,11 @@
         <section id="automations-view" aria-label="Automations">
           <div class="section-heading"><div><h3>Keep an eye on what matters.</h3><p>Schedule IAM analyses. Come back to clear, grounded results.</p></div><button id="create-automation" class="button" type="button" disabled>＋ Create automation</button></div>
           <p id="automation-notice" class="hint">Sign in to manage your automations.</p>
+          <section id="approval-queue" aria-live="polite">
+            <h3>Awaiting email approval</h3>
+            <p class="hint">Drafts are prepared from scheduled runs. Review each email and explicitly confirm the send; nothing is sent automatically.</p>
+            <div id="approval-list"></div>
+          </section>
           <div id="automation-list"></div>
           <section id="run-history" aria-live="polite"></section>
         </section>
@@ -210,7 +218,7 @@
         automationTab.setAttribute("aria-pressed", String(!isChat));
       }
       chatTab.addEventListener("click", () => showView("chat"));
-      automationTab.addEventListener("click", () => showView("automations"));
+      automationTab.addEventListener("click", () => { showView("automations"); refreshApprovals().catch(showError); });
       newChat.addEventListener("click", () => createChat().catch(showError));
       const empty = document.getElementById("empty");
       const promptInput = document.getElementById("prompt");
@@ -478,6 +486,7 @@
                     }),
                   });
                   status.textContent = "Sent to " + draft.recipient + ". You can find it in Gmail Sent.";
+                  refreshApprovals().catch(showError);
                   status.className = "mail-status";
                   controls.remove();
                 } catch (error) {
@@ -648,6 +657,7 @@
           await refreshChats();
           document.getElementById("create-automation").disabled = false;
           await refreshAutomations();
+          await refreshApprovals();
           let previous = "";
           try { previous = sessionStorage.getItem("iam-active-chat:" + identity.textContent); } catch {}
           conversationId = chatList.some(c => c.id === previous) ? previous : (chatList[0]?.id || "");
@@ -794,7 +804,7 @@
             button.textContent = "Running…";
             try {
               const result = await callApi("/web/automations/" + item.id + "/run", {method:"POST",body:"{}"});
-              await Promise.all([refreshAutomations(),refreshChats()]); await showRuns(item);
+              await Promise.all([refreshAutomations(),refreshChats(),refreshApprovals()]); await showRuns(item);
               workspaceStatus.className = result.status === "succeeded" ? "" : "error";
               workspaceStatus.textContent = result.status === "succeeded" ? "Automation completed. View the result below or open its chat in the sidebar." : result.text;
             } finally { button.textContent = "Run now"; }
@@ -811,6 +821,63 @@
           card.appendChild(actions); list.appendChild(card);
         }
       }
+      async function refreshApprovals() {
+        if (!credential) return;
+        const response = await callApi("/web/approvals", {method:"GET"});
+        const items = response.approvals || [];
+        const badge = document.getElementById("approvals-badge");
+        badge.textContent = String(response.pending_count || 0);
+        badge.hidden = !response.pending_count;
+        const list = document.getElementById("approval-list");
+        list.replaceChildren();
+        if (!items.length) {
+          list.appendChild(element("p", "No emails are awaiting your approval.", "hint"));
+          return;
+        }
+        for (const approval of items) {
+          const card = element("article", "", "automation-card");
+          card.append(
+            element("h4", approval.subject || "Email draft"),
+            element("p", "Recipient: " + (approval.recipient || "Choose during review"), "hint"),
+            element("p", "Analysis: " + approval.source_question, "task-prompt")
+          );
+          const buttons = element("div", "", "automation-actions");
+          const review = element("button", "Review email", "button");
+          review.type = "button";
+          review.addEventListener("click", async () => {
+            review.disabled = true;
+            try {
+              const draft = await callApi(
+                "/web/approvals/" + encodeURIComponent(approval.id) + "/prepare",
+                {method:"POST", body:"{}"}
+              );
+              buttons.remove();
+              renderEmailDraft(card, draft);
+              card.scrollIntoView({behavior:"smooth", block:"nearest"});
+            } catch (error) {
+              showError(error);
+              review.disabled = false;
+            }
+          });
+          const reject = element("button", "Reject", "button secondary");
+          reject.type = "button";
+          reject.addEventListener("click", async () => {
+            if (!window.confirm("Reject this pending email draft?")) return;
+            reject.disabled = true;
+            try {
+              await callApi(
+                "/web/approvals/" + encodeURIComponent(approval.id) + "/reject",
+                {method:"POST", body:"{}"}
+              );
+              await refreshApprovals();
+            } catch (error) { showError(error); reject.disabled = false; }
+          });
+          buttons.append(review, reject);
+          card.appendChild(buttons);
+          list.appendChild(card);
+        }
+      }
+
       async function showRuns(item) {
         const payload = await callApi("/web/automations/" + item.id + "/runs", {method:"GET"});
         const section = document.getElementById("run-history"); section.replaceChildren(element("h3", "Run history · " + item.name));

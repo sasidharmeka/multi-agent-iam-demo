@@ -251,6 +251,8 @@ class ConversationTurn(BaseModel):
     assistant_summary: str
     entities: list[str] = Field(default_factory=list)
     domains: list[IAMDomain] = Field(default_factory=list)
+    topics: list[str] = Field(default_factory=list, max_length=30)
+    intents: list[str] = Field(default_factory=list, max_length=8)
     created_at: datetime = Field(default_factory=utc_now)
 
 

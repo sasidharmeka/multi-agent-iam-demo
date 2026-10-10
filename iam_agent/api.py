@@ -27,6 +27,7 @@ from iam_agent.chat import GoogleChatHandler
 from iam_agent.config import Settings, get_settings
 from iam_agent.conversation import ConversationStore
 from iam_agent.conversation_actions import ConversationActions
+from iam_agent.durable_reports import DurableReportStore
 from iam_agent.email_service import EmailError, EmailService
 from iam_agent.firestore_conversation import FirestoreConversationStore
 from iam_agent.gemini import GeminiClient
@@ -115,7 +116,13 @@ def build_container(settings: Settings | None = None) -> Container:
         executor=BigQueryExecutor(settings),
     )
     mcp_client = IAMEvidenceMCPClient(create_mcp_server(evidence_service))
-    report_store = ReportStore()
+    report_store = (
+        DurableReportStore(
+            settings.reports_gcs_bucket, project=settings.google_cloud_project,
+        )
+        if settings.reports_gcs_bucket
+        else ReportStore()
+    )
     report_service = ReportService(report_store)
     email_service = EmailService(report_store)
     store_type = (
@@ -269,12 +276,46 @@ def create_app(container: Container | None = None) -> FastAPI:
     ) -> dict:
         runtime, owner = await email_identity(authorization)
         try:
-            return await runtime.email_service.send(
+            approval_id = await runtime.email_service.approval_for(
+                draft_id, owner, request.review_token, request.confirmed,
+            )
+        except EmailError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+        if approval_id:
+            if runtime.workspace is None:
+                raise HTTPException(503, "Approval storage is unavailable")
+            try:
+                await asyncio.to_thread(
+                    runtime.workspace.transition_approval,
+                    owner, approval_id, "pending", "sending",
+                )
+            except ValueError as exc:
+                raise HTTPException(409, "Approval is no longer pending") from exc
+        try:
+            result = await runtime.email_service.send(
                 draft_id=draft_id, owner=owner, review_token=request.review_token,
                 confirmed=request.confirmed, access_token=request.access_token.get_secret_value(),
             )
         except EmailError as exc:
+            if approval_id:
+                await asyncio.to_thread(
+                    runtime.workspace.transition_approval,
+                    owner, approval_id, "sending", "needs_review",
+                )
             raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+        except BaseException:
+            if approval_id:
+                await asyncio.to_thread(
+                    runtime.workspace.transition_approval,
+                    owner, approval_id, "sending", "uncertain",
+                )
+            raise
+        if approval_id:
+            await asyncio.to_thread(
+                runtime.workspace.transition_approval,
+                owner, approval_id, "sending", "sent",
+            )
+        return result
 
     @app.get("/web/reports/{report_id}")
     async def download_report(

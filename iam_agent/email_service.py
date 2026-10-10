@@ -59,6 +59,7 @@ class EmailDraft:
     attachments: list[ReportArtifact] = field(default_factory=list)
     message_id: str = ""
     source_question: str = ""
+    approval_id: str = ""
 
 
 class GmailSender:
@@ -158,12 +159,13 @@ class EmailService:
             } for a in item.attachments],
             "message_id": item.message_id,
             "source_question": item.source_question,
+            "approval_id": item.approval_id,
         }
 
     async def create(
         self, *, owner: str, conversation_key: str, content: EmailContent, recipient: str,
         available: list[ReportDescriptor], selected_ids: list[str],
-        source_question: str = "",
+        source_question: str = "", approval_id: str = "",
     ) -> dict:
         available = [r for r in available if await self.reports.get(r.report_id, owner)]
         allowed = {r.report_id for r in available}
@@ -180,9 +182,21 @@ class EmailService:
                 recipient, available, list(dict.fromkeys(selected_ids)),
                 time.monotonic() + self.ttl,
                 source_question=source_question,
+                approval_id=approval_id,
             )
             self._drafts[item.draft_id] = item
             return self._view(item)
+
+    async def approval_for(
+        self, draft_id: str, owner: str, review_token: str, confirmed: bool,
+    ) -> str:
+        async with self._lock:
+            item = self._get(draft_id, owner)
+            if not confirmed or item.state != "reviewed" or not review_token:
+                raise EmailError("Preview and explicitly confirm the reviewed draft.", 409)
+            if not secrets.compare_digest(item.review_token, review_token):
+                raise EmailError("The review token is no longer valid.", 409)
+            return item.approval_id
 
     async def preview(
         self, *, draft_id: str, owner: str, recipient: str, subject: str, body: str,
