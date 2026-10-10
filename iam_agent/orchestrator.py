@@ -64,7 +64,7 @@ class IAMOrchestrator:
         stage = "authorization"
         try:
             self.authorization.require_query(actor.principal)
-            history = await self.conversations.get(conversation_key)
+            history = await self.conversations.get(conversation_key, query=question)
             original_question = question
             if allow_actions and self.actions:
                 stage = "conversation_action"
@@ -170,6 +170,8 @@ class IAMOrchestrator:
                     assistant_summary=answer.answer,
                     entities=decomposition.entities,
                     domains=decomposition.domains,
+                    topics=retrieval.candidate_concepts[:30],
+                    intents=[decomposition.answer_mode.value],
                 ),
             )
             result = ChatWorkflowResult(
