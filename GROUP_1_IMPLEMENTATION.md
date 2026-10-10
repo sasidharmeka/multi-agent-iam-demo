@@ -1,50 +1,84 @@
-# Group 1 implementation plan
+# Group 1 — Conversation, automation and reviewed email
 
-Status: **in progress**. This document describes proposed work, not deployed functionality.
+This document distinguishes **implemented** features from **production prerequisites**
+and deliberately deferred functionality. Code on a branch is not a deployed service.
 
-## Baseline (main branch, 3.4)
+## Conversation experience
 
-- `ConversationStore` in `iam_agent/conversation.py` is bounded and **in-memory**.
-- `ActionResolver` in `iam_agent/actions.py` uses deterministic keyword checks plus Gemini structured actions.
-- The browser sends a per-tab `conversation_id`; reports, results, and email previews currently have short-lived, process-local storage.
-- Email sending requires an explicit reviewed preview and confirmed user action. Scheduled sending must not bypass this safety model.
+- Existing web workspace has authenticated chat CRUD, rename, reopen, pagination,
+  a Chat/Automations navigation layout, and editable saved email drafts.
+- `WorkspaceStore` supports development-only memory or durable Firestore, with
+  principal-scoped documents.
+- `ConversationStore` and the Firestore backend hold bounded model context.
+  New context selection retains recent exchanges plus lexically related earlier
+  exchanges. Firestore examines up to 150 recent turns, never arbitrary users'
+  conversations.
+- Conversation turns record entities, domains, catalog concepts, and answer mode.
+  These are heuristic relevance tags, not embeddings or ML-classified intent.
+- Previously generated result references can expire. Conversation persistence
+  does not make short-lived result objects permanent.
+- Typo tolerance is initially prompt-driven, not a proven normalizer; ongoing
+  regression coverage and quality evaluation are required.
 
-## Stage A — Conversation reliability and persistence
+## Scheduled IAM analyses
 
-- [x] Improve ActionResolver prompt for typo-heavy requests and contextual references (initial prompt-only change; **not** complete typo support).
-- [ ] Add routing regression tests for misspellings, shortened email drafts, follow-up explanations, and exports.
-- [x] Add an initial Firestore-backed store with owner-scoped hashed document paths and bounded reads; **not yet production-validated**.
-- [ ] Complete Firestore schema and lifecycle design (stable message IDs, active state, tag indexes, pagination, ownership tests).
-- [ ] Complete persistent conversation CRUD, pagination, and server-side authorization for all new endpoints (currently only get/append/list backend methods exist).
-- [ ] Add tags (domains, topics, entities, concepts, intents) validated against the semantic catalog; store message and conversation tags.
-- [ ] Retrieve recent turns plus relevant tagged history, bound context size, and preserve active entities/time filters/last result.
-- [ ] Route selected context to resolver, retriever, planner, and answerer.
-- [ ] Implement conversation sidebar: list, create, reopen, rename, continue; do not mix owners.
-- [ ] Handle missing/expired result references explicitly. Do not assume persistence of conversation text makes short-lived report bytes permanent.
-- [ ] Test concurrent writes, replay, authorization isolation, cost/latency, and Cloud Run restarts.
+- Authenticated automation create/edit/pause/resume/archive/run and run history.
+- IANA timezone validation, hourly/daily/weekly recurrence, and daylight-saving
+  scheduling.
+- Cloud Scheduler OIDC + verified internal Cloud Run tick worker.
+- Owner authorization rechecked before query execution; IAM workflow is read-only.
+- Firestore transactions claim jobs with short leases to avoid duplicate claims.
+- Scheduled runs can regenerate report attachments and an email draft.
+- Pending email approvals are owner-scoped records. The badge reflects pending
+  approvals, not whether the Automations tab was opened.
+- Users can reject an approval or prepare an editable draft. Preview and an
+  explicit Gmail confirmation are required. A confirmed send changes the
+  linked approval state; failed/uncertain sends are not blindly retried.
+- Automatic unattended Gmail delivery is **not enabled**. It would require
+  an independently authorized sender identity and secure delegated credentials,
+  recipient policy, audit retention, and separate consent/configuration.
 
-## Implementation note
+## Durability and deployment prerequisites
 
-The Firestore backend is opt-in with `FIRESTORE_CONVERSATIONS_ENABLED=true`. Enabling it requires Firestore database provisioning and Cloud Run runtime permissions; do not enable in production until migration, owner-isolation tests, concurrency behavior, and end-to-end tests pass. This branch is **not deployed**.
+- Set `WORKSPACE_PERSISTENCE_ENABLED=true` after Firestore is provisioned and
+  the Cloud Run service account has `roles/datastore.user`.
+- Set `FIRESTORE_CONVERSATIONS_ENABLED=true` to persist the bounded planner
+  context across instances. The workspace history store is separate.
+- For durable scheduled attachments, choose a private GCS bucket and set
+  GitHub Environment variable `REPORTS_GCS_BUCKET` to its **bucket name**.
+- Run `scripts/setup_workspace.sh` as a project administrator with
+  `GCP_PROJECT_ID`, `RUNTIME_SERVICE_ACCOUNT`,
+  `DEPLOY_SERVICE_ACCOUNT` and optional `REPORTS_GCS_BUCKET` exported.
+  The script creates missing cloud prerequisites and grants the runtime access.
+- With no report bucket, report bytes remain process-local, can expire after
+  15 minutes, and may not be available to later approvals.
+- Keep the report bucket private, apply retention/lifecycle policies, and
+  restrict access to the runtime service account. Never put OAuth tokens into
+  Firestore, GCS objects or audit events.
+- The deployment workflow must pass compile, Ruff, pytest and browser tests
+  before updating Cloud Run. Verify GitHub Environment variables separately.
 
-## Stage B — Scheduled automations
+## Validation
 
-- [ ] Add Chat and Automations navigation (only one primary view visible at a time).
-- [ ] Define authenticated automation CRUD, schedule/timezone, authorized scope, recipient allowlist, delivery mode, and pause state.
-- [ ] Create shared Cloud Scheduler trigger + authenticated worker, with per-execution unique IDs and durable run states.
-- [ ] Reuse existing deterministic IAM query planning, validation, authorization, and evidence-based reporting.
-- [ ] Generate saved report and email draft, pending approval record, and notification count (unresolved approvals, not unread messages).
-- [ ] Add edit/review/approve/reject and task history UI.
+Run locally:
 
-## Stage C — Delivery and reliability
+```bash
+python -m pip install -r requirements-dev.txt
+python -m compileall -q iam_agent iam_mcp main.py
+ruff check iam_agent iam_mcp tests main.py
+python -m pytest -q
+```
 
-- [ ] Implement automatic delivery **only** with explicit opt-in, validated recipient and data scope, and secure sending credentials.
-- [ ] For approval mode, prohibit sending until the authenticated user explicitly approves the exact reviewed content and attachments.
-- [ ] Enforce idempotency and reconcile uncertain send outcomes without blind retry.
-- [ ] Add audit trail, failure notifications, retry limits, tests, and operational metrics.
+Browser tests: `python -m unittest discover -s ui_tests -v` after Playwright
+and Chromium are installed.
 
-## Non-goals
+## Remaining limitations
 
-- Group 2 (cross-user caching, advanced semantic memory, token optimization) remains deferred.
-- No IAM mutation/remediation is authorized.
-- Do not mark stages complete until integration tests and deployment checks pass.
+- No opt-in unattended Gmail sender or domain-wide delegated credential setup.
+- Report-file lifecycle and regulated-data retention should be configured before
+  storing real enterprise IAM datasets.
+- Missing formal evaluation: groundedness, hallucination, relevance, intent
+  accuracy, latency/cost and long-duration load testing.
+- Cached full data results are not durable across process restarts.
+- Scheduler, IAM scope, and storage IAM need real GCP staging verification.
+- No automated IAM remediation or write privileges are included.
