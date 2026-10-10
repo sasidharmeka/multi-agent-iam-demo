@@ -187,9 +187,16 @@ class EmailService:
             self._drafts[item.draft_id] = item
             return self._view(item)
 
-    async def approval_for(self, draft_id: str, owner: str) -> str:
+    async def approval_for(
+        self, draft_id: str, owner: str, review_token: str, confirmed: bool,
+    ) -> str:
         async with self._lock:
-            return self._get(draft_id, owner).approval_id
+            item = self._get(draft_id, owner)
+            if not confirmed or item.state != "reviewed" or not review_token:
+                raise EmailError("Preview and explicitly confirm the reviewed draft.", 409)
+            if not secrets.compare_digest(item.review_token, review_token):
+                raise EmailError("The review token is no longer valid.", 409)
+            return item.approval_id
 
     async def preview(
         self, *, draft_id: str, owner: str, recipient: str, subject: str, body: str,
