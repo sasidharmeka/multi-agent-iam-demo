@@ -131,3 +131,9 @@ class EvaluationBrowser(unittest.TestCase):
         expect(self.page.locator("#status")).to_contain_text("Run completed")
         self.assertTrue(any(path.endswith("/next") for path, _, _ in self.requests))
         self.assertFalse(self.errors)
+
+    def test_dashboard_preserves_google_popup_browser_apis(self):
+        # Google Identity Services opens its chooser with window.open. A dashboard
+        # helper must never replace that browser API or the History object.
+        self.assertTrue(self.page.evaluate("window.open.toString().includes('[native code]')"))
+        self.assertTrue(self.page.evaluate("window.history instanceof History"))
