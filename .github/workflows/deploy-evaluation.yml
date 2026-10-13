@@ -81,6 +81,8 @@ jobs:
         run: |
           set -euo pipefail
           cp Dockerfile.eval Dockerfile
+          # Component tests inspect repository workflow contracts inside the container.
+          sed -i '/^\.github$/d' .dockerignore
           gcloud run deploy "${EVAL_SERVICE}" --source=. \
             --project="${GCP_PROJECT_ID}" --region="${GCP_REGION}" \
             --service-account="${RUNTIME_SERVICE_ACCOUNT}" \
