@@ -9,6 +9,7 @@ from pydantic import BaseModel, ValidationError
 from iam_agent.errors import DependencyError, ModelOutputError
 from iam_agent.gemini_contracts import GeminiAnalysisPlan, GeminiDecomposition
 from iam_agent.models import AnalysisPlan, QuestionDecomposition
+from iam_agent.telemetry import record
 
 if TYPE_CHECKING:
     from iam_agent.config import Settings
@@ -88,6 +89,11 @@ class GeminiClient:
                     "gemini_unavailable", "Gemini is temporarily unavailable or quota-limited."
                 ) from exc
             raise
+        usage = getattr(response, "usage_metadata", None)
+        if usage is not None:
+            record("gemini.usage", total_tokens=int(usage.total_token_count or 0),
+                   prompt_tokens=int(usage.prompt_token_count or 0),
+                   output_tokens=int(usage.candidates_token_count or 0))
         try:
             parsed = (
                 wire_model.model_validate(response.parsed)
@@ -102,3 +108,4 @@ class GeminiClient:
 
     async def close(self) -> None:
         await self._client.aclose()
+

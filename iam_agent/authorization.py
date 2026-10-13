@@ -8,6 +8,7 @@ import yaml
 from pydantic import BaseModel
 
 from iam_agent.models import Permission, UserRole
+from iam_agent.telemetry import traced
 
 
 class AuthorizationError(PermissionError):
@@ -116,6 +117,7 @@ class AuthorizationService:
             )
         return cls(grants)
 
+    @traced("authorization")
     def require_query(self, principal: str) -> PrincipalGrant:
         grant = self.grant_for(principal)
         if Permission.QUERY not in ROLE_PERMISSIONS[grant.role]:
@@ -139,3 +141,4 @@ class AuthorizationService:
                 f"Scope {grant.scope!r} does not contain target scope {target_scope!r}"
             )
         return grant
+

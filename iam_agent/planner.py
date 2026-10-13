@@ -18,6 +18,7 @@ from iam_agent.models import (
     QuestionDecomposition,
 )
 from iam_agent.standard_plans import risk_ranking_plan
+from iam_agent.telemetry import traced
 
 TIME_INSTRUCTION = (
     "Use all retained history by default: set time_range_days to null and add no date filters "
@@ -43,6 +44,7 @@ class QuestionPlanner:
     def __init__(self, model: StructuredModel):
         self.model = model
 
+    @traced("planner.decompose")
     async def decompose(
         self,
         *,
@@ -148,6 +150,7 @@ class QuestionPlanner:
             }
         )
 
+    @traced("planner.create")
     async def create_plan(
         self,
         *,
@@ -194,6 +197,7 @@ class QuestionPlanner:
             response_model=AnalysisPlan,
         )
 
+    @traced("planner.repair")
     async def repair_plan(
         self,
         *,
@@ -237,3 +241,4 @@ class QuestionPlanner:
             ),
             response_model=AnalysisPlan,
         )
+

@@ -25,6 +25,7 @@ jobs:
     timeout-minutes: 35
     environment: ${{ inputs.environment }}
     env:
+      EVAL_APPROVED_RUN_ID: ${{ vars.EVAL_APPROVED_RUN_ID }}
       GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
       GCP_REGION: ${{ vars.GCP_REGION || 'us-central1' }}
       WIF_PROVIDER: ${{ vars.WIF_PROVIDER }}
@@ -63,7 +64,7 @@ jobs:
       - name: Run offline validation
         run: |
           python -m compileall -q iam_agent iam_mcp main.py
-          ruff check iam_agent iam_mcp tests main.py
+          ruff check iam_agent iam_mcp iam_eval tests main.py evaluation_main.py
           python -m pytest -q
 
       - name: Verify browser chat and automation flows
@@ -138,6 +139,10 @@ jobs:
         uses: google-github-actions/setup-gcloud@v3
         with:
           project_id: ${{ env.GCP_PROJECT_ID }}
+
+      - name: Require approved benchmark when configured
+        if: ${{ env.EVAL_APPROVED_RUN_ID != '' }}
+        run: python -m iam_eval.gate
 
       - name: Check runtime service account
         shell: bash
@@ -244,4 +249,5 @@ jobs:
             echo "Create an automation in the web UI, then use Run Now to test it."
             echo "No Cloud SQL instance or database secret is used by this version."
           } >> "${GITHUB_STEP_SUMMARY}"
+
 

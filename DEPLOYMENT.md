@@ -546,3 +546,11 @@ If schedules do not fire, check the job's last execution in Cloud Scheduler, the
 OIDC audience, and Cloud Run logs. If Firestore requests fail, verify the default database
 exists and the runtime account has `roles/datastore.user`. The deployment fails with an
 instruction to run the setup script if it cannot manage the dispatcher job.
+
+
+## Separate evaluation dashboard
+
+Deploy the owner-only evaluation service with **Actions → Deploy IAM evaluation dashboard**.
+It reuses the existing Google Cloud environment and creates `iam-evaluation` as a separate
+Cloud Run service. Add its URL to the OAuth client's Authorized JavaScript origins.
+See [EVALUATION.md](EVALUATION.md) for Firestore permissions, test tiers, review and release gates.

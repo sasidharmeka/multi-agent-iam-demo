@@ -12,6 +12,7 @@ from iam_agent.models import (
     QueryOperation,
     QueryStep,
 )
+from iam_agent.telemetry import traced
 from iam_mcp.catalog import ConceptDefinition, SemanticCatalog
 
 if TYPE_CHECKING:
@@ -36,6 +37,7 @@ class QueryPlanValidator:
         self.authorization = authorization
         self.identities = identities
 
+    @traced("validator")
     def validate(self, plan: AnalysisPlan, principal: str) -> list[str]:
         grant = self.authorization.require_query(principal)
         if len(plan.steps) > self.settings.query_max_steps:
@@ -162,3 +164,4 @@ class QueryPlanValidator:
 
         if not values or not all(compatible(item) for item in values):
             raise QueryPlanError(f"Filter value does not match field type {field_type!r}")
+

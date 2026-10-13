@@ -17,6 +17,7 @@ from iam_agent.models import (
     QueryStep,
     SortDirection,
 )
+from iam_agent.telemetry import traced
 from iam_mcp.catalog import ConceptDefinition, SemanticCatalog
 
 if TYPE_CHECKING:
@@ -57,6 +58,7 @@ class QueryCompiler:
         self.identities = identities
         self._now = now or (lambda: datetime.now(UTC))
 
+    @traced("compiler")
     def compile(self, step: QueryStep, authorized_users: list[str]) -> CompiledQuery:
         concept = self.catalog.concept(step.concept)
         parameters: list[QueryParameter] = []
@@ -230,3 +232,4 @@ class QueryCompiler:
         if name in concept.fields:
             return concept.fields[name].type
         return self.catalog.virtual_dimensions[name].type
+

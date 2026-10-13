@@ -12,12 +12,14 @@ from iam_agent.models import (
     QuestionDecomposition,
 )
 from iam_agent.planner import StructuredModel
+from iam_agent.telemetry import traced
 
 
 class AnswerAgent:
     def __init__(self, model: StructuredModel):
         self.model = model
 
+    @traced("answer.general")
     async def answer_general(
         self,
         *,
@@ -44,6 +46,7 @@ class AnswerAgent:
         answer.sources = []
         return answer
 
+    @traced("answer.evidence")
     async def answer_from_evidence(
         self,
         *,
@@ -93,3 +96,4 @@ class AnswerAgent:
         # Missing steps are visible even if the LLM forgets to mention partial evidence.
         answer.caveats = list(dict.fromkeys(evidence.warnings + answer.caveats))[:8]
         return answer
+

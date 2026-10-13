@@ -301,3 +301,13 @@ their existing expiry; use Run Now to regenerate them if a saved attachment has 
 Before deploying this update, complete the one-time `scripts/setup_workspace.sh` setup
 documented in [DEPLOYMENT.md](DEPLOYMENT.md#persistent-workspace-and-scheduled-automations-october-2026).
 The deployment workflow connects Firestore and a Cloud Scheduler OIDC dispatcher.
+
+
+## Owner-only testing and evaluation dashboard
+
+A separate Cloud Run service provides offline component tests, 132 benchmark cases with
+observed workflow trajectories and optional Gemini judging, persistent metrics/version
+comparisons, and human review. All evaluation APIs permit only `sasi02.meka@gmail.com`.
+Use **Actions → Deploy IAM evaluation dashboard** to create its own URL, then add that URL
+to your Google OAuth client's Authorized JavaScript origins. See [EVALUATION.md](EVALUATION.md)
+for setup, scoring boundaries, ADK compatibility and optional deployment regression gates.

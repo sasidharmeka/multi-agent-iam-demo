@@ -9,6 +9,7 @@ from typing import Protocol
 from iam_agent.config import Settings
 from iam_agent.errors import DependencyError
 from iam_agent.models import CompiledQuery, QueryParameter, QueryStep, QueryStepResult
+from iam_agent.telemetry import record, traced
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +66,13 @@ class BigQueryExecutor:
         )
         job = self._client.query(compiled.sql, job_config=job_config)
         rows = [dict(row.items()) for row in job.result()]
+        record(
+            "bigquery.job",
+            job_id=str(getattr(job, "job_id", "")),
+            bytes_processed=bytes_processed,
+            bytes_billed=int(getattr(job, "total_bytes_billed", 0) or 0),
+            cache_hit=bool(getattr(job, "cache_hit", False)),
+        )
         return QueryStepResult(
             step_id=step.step_id,
             purpose=step.purpose,
@@ -78,6 +86,7 @@ class BigQueryExecutor:
             applied_filters=step.filters,
         )
 
+    @traced("bigquery.execute")
     async def execute(self, compiled: CompiledQuery, step: QueryStep) -> QueryStepResult:
         from google.api_core import exceptions
 

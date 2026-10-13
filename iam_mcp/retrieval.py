@@ -14,6 +14,7 @@ from iam_agent.models import (
     FilterOperator,
     QueryOperation,
 )
+from iam_agent.telemetry import traced
 from iam_mcp.catalog import SemanticCatalog
 from iam_mcp.validator import QueryPlanError
 
@@ -199,6 +200,7 @@ class EvidenceCoverageValidator:
     def __init__(self, catalog: SemanticCatalog):
         self.catalog = catalog
 
+    @traced("coverage")
     def validate(self, plan: AnalysisPlan, retrieval: CatalogRetrieval) -> None:
         for requirement in retrieval.requirements:
             covering = [step for step in plan.steps if step.concept in requirement.concepts]
@@ -244,3 +246,4 @@ class EvidenceCoverageValidator:
                     f"Step {step.step_id!r} must filter {concept.user_field!r} to exactly "
                     f"the requested identities {retrieval.entities}"
                 )
+

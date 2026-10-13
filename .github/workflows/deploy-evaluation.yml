@@ -1,0 +1,85 @@
+name: Deploy IAM evaluation dashboard
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: GitHub Environment with the existing IAM Google Cloud configuration
+        required: true
+        type: choice
+        options: [dev, prod]
+        default: dev
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: deploy-iam-evaluation-${{ inputs.environment }}
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment: ${{ inputs.environment }}
+    env:
+      GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+      GCP_REGION: ${{ vars.GCP_REGION || 'us-central1' }}
+      WIF_PROVIDER: ${{ vars.WIF_PROVIDER }}
+      DEPLOY_SERVICE_ACCOUNT: ${{ vars.DEPLOY_SERVICE_ACCOUNT }}
+      RUNTIME_SERVICE_ACCOUNT: ${{ vars.EVAL_RUNTIME_SERVICE_ACCOUNT || vars.RUNTIME_SERVICE_ACCOUNT }}
+      EVAL_SERVICE: ${{ vars.EVAL_CLOUD_RUN_SERVICE || 'iam-evaluation' }}
+      IAM_SERVICE: ${{ vars.CLOUD_RUN_SERVICE || 'iam-agent' }}
+      WEB_GOOGLE_CLIENT_ID: ${{ vars.WEB_GOOGLE_CLIENT_ID }}
+      BIGQUERY_PROJECT: ${{ vars.BIGQUERY_PROJECT }}
+      BIGQUERY_DATASET: ${{ vars.BIGQUERY_DATASET }}
+      GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+      GOOGLE_CLOUD_LOCATION: ${{ vars.GOOGLE_CLOUD_LOCATION || 'us-central1' }}
+      QUERY_MAX_ROWS: ${{ vars.QUERY_MAX_ROWS || '500' }}
+      QUERY_MAX_BYTES_BILLED: ${{ vars.QUERY_MAX_BYTES_BILLED || '500000000' }}
+      QUERY_MAX_STEPS: ${{ vars.QUERY_MAX_STEPS || '6' }}
+      QUERY_DEFAULT_SCOPE: ${{ vars.QUERY_DEFAULT_SCOPE || '/company' }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Validate offline
+        run: |
+          python -m pip install -r requirements-dev.txt
+          python -m ruff check iam_agent iam_mcp iam_eval tests main.py evaluation_main.py
+          python -m pytest -q
+      - name: Validate configuration
+        run: |
+          set -euo pipefail
+          for name in GCP_PROJECT_ID WIF_PROVIDER DEPLOY_SERVICE_ACCOUNT RUNTIME_SERVICE_ACCOUNT WEB_GOOGLE_CLIENT_ID BIGQUERY_PROJECT BIGQUERY_DATASET; do
+            if [[ -z "${!name:-}" ]]; then echo "::error::Missing ${name}"; exit 1; fi
+          done
+          if [[ "${EVAL_SERVICE}" == "${IAM_SERVICE}" ]]; then
+            echo '::error::Evaluation must use a different Cloud Run service name'; exit 1
+          fi
+      - uses: google-github-actions/auth@v3
+        with:
+          project_id: ${{ env.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOY_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Deploy separate evaluation service
+        run: |
+          set -euo pipefail
+          cp Dockerfile.eval Dockerfile
+          gcloud run deploy "${EVAL_SERVICE}" --source=. \
+            --project="${GCP_PROJECT_ID}" --region="${GCP_REGION}" \
+            --service-account="${RUNTIME_SERVICE_ACCOUNT}" \
+            --port=8080 --cpu=1 --memory=1Gi --concurrency=10 --timeout=300 \
+            --min=0 --max=1 --no-allow-unauthenticated \
+            --set-env-vars="^|^GOOGLE_CLOUD_PROJECT=${GCP_PROJECT_ID}|GOOGLE_CLOUD_LOCATION=${GOOGLE_CLOUD_LOCATION}|GEMINI_MODEL=${GEMINI_MODEL}|BIGQUERY_PROJECT=${BIGQUERY_PROJECT}|BIGQUERY_DATASET=${BIGQUERY_DATASET}|QUERY_MAX_ROWS=${QUERY_MAX_ROWS}|QUERY_MAX_BYTES_BILLED=${QUERY_MAX_BYTES_BILLED}|QUERY_MAX_STEPS=${QUERY_MAX_STEPS}|ENABLE_WEB_UI=true|WEB_GOOGLE_CLIENT_ID=${WEB_GOOGLE_CLIENT_ID}|WEB_ANALYST_PRINCIPALS=sasi02.meka@gmail.com|QUERY_DEFAULT_SCOPE=${QUERY_DEFAULT_SCOPE}|EVAL_SOURCE_SHA=${GITHUB_SHA}" --quiet
+          # Only the sign-in shell/config/health are public. All evaluation APIs verify
+          # Google ID tokens and enforce the fixed owner email on the server.
+          gcloud run services update "${EVAL_SERVICE}" --project="${GCP_PROJECT_ID}" \
+            --region="${GCP_REGION}" --no-invoker-iam-check --quiet
+          url="$(gcloud run services describe "${EVAL_SERVICE}" --project="${GCP_PROJECT_ID}" --region="${GCP_REGION}" --format='value(status.url)')"
+          {
+            echo '## IAM evaluation dashboard'
+            echo "Dashboard: ${url}"
+            echo 'Add this URL to the existing Google OAuth web client Authorized JavaScript origins.'
+            echo 'Owner: sasi02.meka@gmail.com. Runtime requires Firestore, Gemini and bounded BigQuery read access.'
+          } >> "${GITHUB_STEP_SUMMARY}"

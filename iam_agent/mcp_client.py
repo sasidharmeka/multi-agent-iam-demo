@@ -16,6 +16,7 @@ from iam_agent.models import (
     EvidenceBundle,
     IAMDomain,
 )
+from iam_agent.telemetry import traced
 
 
 class MCPToolError(DependencyError):
@@ -66,6 +67,7 @@ class IAMEvidenceMCPClient:
         )
         return self._payload(result)
 
+    @traced("catalog.search")
     async def search_catalog(
         self, principal: str, question: str, history: list[ConversationTurn]
     ) -> CatalogRetrieval:
@@ -79,6 +81,7 @@ class IAMEvidenceMCPClient:
         )
         return CatalogRetrieval.model_validate(self._payload(result))
 
+    @traced("mcp.query")
     async def run_query(
         self,
         principal: str,
@@ -130,3 +133,4 @@ class IAMEvidenceMCPClient:
                 if isinstance(decoded, dict):
                     return decoded
         raise MCPToolError("IAM MCP tool returned no structured JSON object")
+
