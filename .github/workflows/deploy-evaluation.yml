@@ -1,5 +1,20 @@
 name: Deploy IAM evaluation dashboard
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/deploy-evaluation.yml'
+      - 'iam_eval/**'
+      - 'iam_agent/**'
+      - 'iam_mcp/**'
+      - 'benchmarks/**'
+      - 'config/**'
+      - 'policies/**'
+      - 'requirements*.txt'
+      - 'Dockerfile.eval'
+      - 'evaluation_main.py'
+      - 'tests/**'
+      - 'ui_tests/test_evaluation_browser.py'
   workflow_dispatch:
     inputs:
       environment:
@@ -12,13 +27,13 @@ permissions:
   contents: read
   id-token: write
 concurrency:
-  group: deploy-iam-evaluation-${{ inputs.environment }}
+  group: deploy-iam-evaluation-${{ inputs.environment || 'dev' }}
   cancel-in-progress: false
 jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 35
-    environment: ${{ inputs.environment }}
+    environment: ${{ inputs.environment || 'dev' }}
     env:
       GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
       GCP_REGION: ${{ vars.GCP_REGION || 'us-central1' }}
@@ -80,6 +95,7 @@ jobs:
           {
             echo '## IAM evaluation dashboard'
             echo "Dashboard: ${url}"
-            echo 'Add this URL to the existing Google OAuth web client Authorized JavaScript origins.'
+            echo 'ONE-TIME SETUP: register this service URL in your Google OAuth web client Authorized JavaScript origins.'
+            echo 'Future deployments update this same service and retain the same URL. No repeated OAuth-origin setup is needed.'
             echo 'Owner: sasi02.meka@gmail.com. Runtime requires Firestore, Gemini and bounded BigQuery read access.'
           } >> "${GITHUB_STEP_SUMMARY}"

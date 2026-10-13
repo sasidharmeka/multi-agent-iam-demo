@@ -19,8 +19,10 @@ The repository provides an independent Cloud Run service (`iam-evaluation`) with
 
 ## Deploy your separate URL
 
-Use **Actions → Deploy IAM evaluation dashboard → Run workflow**, selecting the same `dev`
-GitHub Environment as your IAM agent. Existing variables are reused:
+Evaluation-related pushes to `main` automatically deploy to the `dev` GitHub Environment.
+The workflow always updates the same `iam-evaluation` service, keeping its URL stable.
+Manual **Actions → Deploy IAM evaluation dashboard → Run workflow** remains available,
+including explicit `prod` deployments. Existing variables are reused:
 `GCP_PROJECT_ID`, `GCP_REGION`, `WIF_PROVIDER`, `DEPLOY_SERVICE_ACCOUNT`,
 `RUNTIME_SERVICE_ACCOUNT`, `WEB_GOOGLE_CLIENT_ID`, `BIGQUERY_PROJECT`, `BIGQUERY_DATASET`,
 `GEMINI_MODEL`, `GOOGLE_CLOUD_LOCATION`, and `QUERY_DEFAULT_SCOPE`.
@@ -37,7 +39,9 @@ impersonation permissions used by the existing deployment. An optional release g
 requires Firestore read access for the deploy identity.
 
 The workflow summary prints the new service URL. **Add that exact URL to Authorized
-JavaScript origins on your existing Google OAuth web client** before signing in. Reuse the
+JavaScript origins on your existing Google OAuth web client** once before the first sign-in. Subsequent workflow runs reuse the same service URL;
+you do not add an OAuth origin for each new revision. Keep the service name, project and
+region unchanged. Reuse the
 existing client ID; no Gmail scope or new email consent is needed for this dashboard.
 
 The public page contains only the sign-in shell. Every evaluation read, execute, export and
