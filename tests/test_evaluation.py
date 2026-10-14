@@ -352,3 +352,32 @@ async def test_runner_persists_final_rejection_reason_and_attempts():
     assert row["error"]["stage"] == "evidence_query"
     assert row["error"]["reference"]
     assert store.results(run["id"])[0]["diagnostics"]["plan_attempts"]
+
+
+@pytest.mark.asyncio
+async def test_repaired_plan_does_not_hide_later_dependency_failure():
+    from iam_agent.errors import WorkflowError
+    from iam_agent.telemetry import record
+
+    container = runtime()
+
+    async def fail(**kwargs):
+        record("planner.plan", attempt=1, plan={"steps": []})
+        record(
+            "validator",
+            phase="end",
+            status="error",
+            rejection={"code": "unknown_metric", "reason": "Unknown metric in initial plan"},
+        )
+        record("planner.plan", attempt=2, plan={"steps": []})
+        raise WorkflowError("evidence_query", "bigquery_permission", "BigQuery access denied")
+
+    container.chat.orchestrator.answer = fail
+    store = RunStore(persistent=False)
+    runner = Runner(container, store)
+    run = runner.start("smoke", False)
+    row = await runner.next(run["id"])
+    assert row["error"]["reason"] == "BigQuery access denied"
+    assert row["error"]["code"] == "bigquery_permission"
+    assert "rejection_code" not in row["error"]
+    assert row["diagnostics"]["plan_attempts"][0]["rejections"]

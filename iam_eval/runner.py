@@ -113,7 +113,11 @@ class Runner:
             TRACE.reset(token)
         latency = (perf_counter() - started) * 1000
         diagnostics = failure_diagnostics(events)
-        if error and diagnostics["final_rejection"]:
+        if (
+            error
+            and error["code"] in {"plan_rejected", "plan_unresolved"}
+            and diagnostics["final_rejection"]
+        ):
             error["rejection_code"] = diagnostics["final_rejection"]["code"]
             error["reason"] = diagnostics["final_rejection"]["reason"]
         checks = score(case, result, events, denied)
