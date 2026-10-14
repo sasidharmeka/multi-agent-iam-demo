@@ -119,3 +119,20 @@ Local dashboard operation needs Google ADC and the same Gemini, BigQuery and Fir
 permissions as deployment, plus `WEB_GOOGLE_CLIENT_ID` and the localhost origin registered
 on the OAuth client. Tests use dependency injection and simulated identities; the deployed
 service always uses verified Google tokens and persistent Firestore.
+
+## Failure diagnosis and targeted reruns
+
+New runs capture each proposed/repaired plan's structural choices, validation rejection code,
+reason and (for unknown fields/metrics) allowed alternatives. The expanded case shows
+**Failure diagnosis** and **Attempted plans and rejection reasons**; JSON exports include
+`diagnostics`. Error metadata includes the workflow stage and reference for log correlation.
+Objectives/purposes and arbitrary string filter values are omitted or redacted; numeric values,
+dates and synthetic `userN` identities remain visible. No bearer credentials or raw SQL rows
+are added to trace metadata. This instrumentation does not relax validation or change plans.
+
+**Rerun this case** creates a new, isolated one-case run using the selected original case and
+its setup turns. It runs against the currently deployed evaluation revision and uses the
+original run's judge setting. Previous results/reviews are unchanged. Component runs use their
+existing fixed suite and do not offer this action. Older runs cannot recover diagnostics that
+were never captured; rerun only the affected case to collect them. A rerun may produce a
+different plan, so its failure reason is evidence for the new execution, not proof of the old one.

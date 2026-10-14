@@ -12,7 +12,7 @@ from iam_agent.models import (
     QueryOperation,
     QueryStep,
 )
-from iam_agent.telemetry import traced
+from iam_agent.telemetry import safe_reason, traced
 from iam_mcp.catalog import ConceptDefinition, SemanticCatalog
 
 if TYPE_CHECKING:
@@ -20,7 +20,26 @@ if TYPE_CHECKING:
 
 
 class QueryPlanError(ValueError):
-    pass
+    def __init__(self, message: str, *, details: dict | None = None):
+        super().__init__(message)
+        patterns = [
+            ("Unknown metric", "unknown_metric"),
+            ("Unknown dimension", "unknown_dimension"),
+            ("Unknown default field", "unknown_default_field"),
+            ("Unknown field", "unknown_field"),
+            ("Filter field", "unknown_filter_field"),
+            ("Sort field", "invalid_sort_field"),
+            ("Filter value", "filter_type_mismatch"),
+            ("Requested identities", "identity_scope_violation"),
+            ("Missing evidence", "missing_evidence"),
+            ("The plan has", "step_limit_exceeded"),
+            ("The authenticated principal", "no_visible_identities"),
+        ]
+        code = next(
+            (code for prefix, code in patterns if message.startswith(prefix)),
+            "plan_constraint_violation",
+        )
+        self.diagnostic = {"code": code, "reason": safe_reason(message), **(details or {})}
 
 
 class QueryPlanValidator:
@@ -115,7 +134,14 @@ class QueryPlanValidator:
     def _require_known(requested: list[str], allowed: set[str], label: str, step_id: str) -> None:
         unknown = sorted(set(requested) - allowed)
         if unknown:
-            raise QueryPlanError(f"Unknown {label}(s) for step {step_id!r}: {', '.join(unknown)}")
+            raise QueryPlanError(
+                f"Unknown {label}(s) for step {step_id!r}: {', '.join(unknown)}",
+                details={
+                    "step_id": step_id,
+                    "invalid_items": [safe_reason(x) for x in unknown],
+                    "allowed_items": sorted(allowed),
+                },
+            )
 
     @staticmethod
     def _validate_user_filter(
@@ -164,4 +190,3 @@ class QueryPlanValidator:
 
         if not values or not all(compatible(item) for item in values):
             raise QueryPlanError(f"Filter value does not match field type {field_type!r}")
-

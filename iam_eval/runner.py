@@ -12,8 +12,9 @@ from time import perf_counter
 from uuid import uuid4
 
 from iam_agent.authorization import AuthorizationError
+from iam_agent.errors import WorkflowError
 from iam_agent.models import ChatActor
-from iam_agent.telemetry import TRACE
+from iam_agent.telemetry import TRACE, failure_diagnostics, safe_reason
 from iam_eval.models import OWNER, Case, JudgeScore
 from iam_eval.scoring import score
 
@@ -37,8 +38,8 @@ class Runner:
         ]
         self.by_id = {c.id: c for c in self.cases}
 
-    def start(self, suite, judge):
-        cases = self.cases[:8] if suite == "smoke" else self.cases
+    def start(self, suite, judge, *, cases=None):
+        cases = cases if cases is not None else (self.cases[:8] if suite == "smoke" else self.cases)
         run = {
             "id": uuid4().hex,
             "suite": suite,
@@ -59,6 +60,13 @@ class Runner:
         }
         self.store.create(run)
         return run
+
+    def rerun(self, run_id, case_id):
+        previous = self.store.get(run_id)
+        case = next((c for c in previous["cases"] if c["id"] == case_id), None)
+        if case is None:
+            raise KeyError(case_id)
+        return self.start("targeted", previous["judge"], cases=[Case.model_validate(case)])
 
     async def next(self, run_id):
         run = await asyncio.to_thread(self.store.claim, run_id)
@@ -93,10 +101,21 @@ class Runner:
             denied = True
         except Exception as exc:
             # Error classes/codes are safe; raw exceptions can contain tokens or row data.
-            error = {"type": type(exc).__name__, "code": getattr(exc, "code", "execution_error")}
+            error = {
+                "type": type(exc).__name__,
+                "code": getattr(exc, "code", "execution_error"),
+                "stage": getattr(exc, "stage", "execution"),
+                "reference": getattr(exc, "reference", ""),
+            }
+            if isinstance(exc, WorkflowError):
+                error["reason"] = safe_reason(str(exc))
         finally:
             TRACE.reset(token)
         latency = (perf_counter() - started) * 1000
+        diagnostics = failure_diagnostics(events)
+        if error and diagnostics["final_rejection"]:
+            error["rejection_code"] = diagnostics["final_rejection"]["code"]
+            error["reason"] = diagnostics["final_rejection"]["reason"]
         checks = score(case, result, events, denied)
         if run["judge"] and result is not None:
             judge_events = []
@@ -131,6 +150,7 @@ class Runner:
             "critical": case.critical,
             "checks": checks,
             "trace": events,
+            "diagnostics": diagnostics,
             "latency_ms": latency,
             "error": error,
             "result": result.model_dump(mode="json") if result else None,

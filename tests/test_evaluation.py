@@ -240,3 +240,115 @@ def test_deployment_gate_requires_reviewed_full_matching_revision():
     rows[0]["checks"]["ok"] = False
     with pytest.raises(ValueError, match="critical"):
         validate_release(run, rows, "abc", "test")
+
+
+@pytest.mark.asyncio
+async def test_actual_churn_rejection_keeps_reason_plan_and_no_query():
+    from test_mcp_contract import build_client
+
+    from iam_agent.telemetry import diagnostic_plan, failure_diagnostics, record
+
+    events = []
+    token = TRACE.set(events)
+    try:
+        client = build_client()
+        plan = AnalysisPlan(
+            objective="Churn for user12",
+            steps=[
+                {
+                    "step_id": "churn",
+                    "purpose": "Churn",
+                    "concept": "ad_group_churn_rate",
+                    "operation": "aggregate",
+                    "metrics": ["churn_rate"],
+                    "dimensions": ["user"],
+                    "filters": [{"field": "user", "operator": "equals", "value": "user12"}],
+                }
+            ],
+        )
+        record("planner.plan", attempt=1, plan=diagnostic_plan(plan))
+        with pytest.raises(MCPToolError):
+            await client.run_query(
+                "analyst@example.com", plan, question="AD group churn for user12"
+            )
+        diagnostics = failure_diagnostics(events)
+        rejection = diagnostics["final_rejection"]
+        assert rejection["code"] == "unknown_metric"
+        assert "churn_rate" in rejection["reason"]
+        assert "total_changes" in rejection["allowed_items"]
+        assert diagnostics["plan_attempts"][0]["plan"]["steps"][0]["metrics"] == ["churn_rate"]
+        assert not any(e["name"] in {"compiler", "bigquery.execute"} for e in events)
+    finally:
+        TRACE.reset(token)
+
+
+def test_diagnostic_snapshots_redact_filter_secrets_and_arbitrary_text():
+    from iam_agent.telemetry import diagnostic_plan, safe_reason
+
+    plan = AnalysisPlan(
+        objective="secret objective",
+        steps=[
+            {
+                "step_id": "risk",
+                "purpose": "secret purpose",
+                "concept": "risk_scores",
+                "operation": "records",
+                "filters": [
+                    {"field": "user", "operator": "equals", "value": "user12"},
+                    {"field": "application", "operator": "equals", "value": "Bearer secret-token"},
+                ],
+            }
+        ],
+    )
+    snapshot = diagnostic_plan(plan)
+    assert "secret" not in str(snapshot)
+    assert snapshot["steps"][0]["filters"][0]["value"] == "user12"
+    assert "secret-token" not in safe_reason("Invalid value Bearer secret-token")
+    assert "abc" not in safe_reason("api_key=abc")
+
+
+def test_targeted_rerun_preserves_original_results_and_enforces_owner():
+    store = RunStore(persistent=False)
+    with TestClient(create_app(runtime(), store)) as client:
+        headers = {"Authorization": "Bearer owner"}
+        original = client.post("/api/runs", headers=headers, json={"suite": "smoke"}).json()
+        path = "/api/runs/" + original["id"] + "/cases/risk_ranking/rerun"
+        assert client.post(path).status_code == 401
+        assert client.post(path, headers={"Authorization": "Bearer other"}).status_code == 403
+        targeted = client.post(path, headers=headers).json()
+        assert targeted["id"] != original["id"]
+        assert targeted["suite"] == "targeted"
+        assert targeted["case_ids"] == ["risk_ranking"]
+        assert store.get(original["id"])["next_index"] == 0
+        assert (
+            client.post(path.replace("risk_ranking", "unknown"), headers=headers).status_code == 404
+        )
+
+
+@pytest.mark.asyncio
+async def test_runner_persists_final_rejection_reason_and_attempts():
+    from iam_agent.errors import WorkflowError
+    from iam_agent.telemetry import record
+
+    container = runtime()
+
+    async def fail(**kwargs):
+        record("planner.plan", attempt=1, plan={"steps": [{"metrics": ["bad_metric"]}]})
+        record(
+            "validator",
+            phase="end",
+            status="error",
+            rejection={"code": "unknown_metric", "reason": "Unknown metric: bad_metric"},
+        )
+        raise WorkflowError("evidence_query", "plan_rejected", "Plan rejected")
+
+    container.chat.orchestrator.answer = fail
+    store = RunStore(persistent=False)
+    runner = Runner(container, store)
+    run = runner.start("smoke", False)
+    row = await runner.next(run["id"])
+    assert row["error"]["rejection_code"] == "unknown_metric"
+    assert row["error"]["reason"] == "Unknown metric: bad_metric"
+    assert row["error"]["stage"] == "evidence_query"
+    assert row["error"]["reference"]
+    assert store.results(run["id"])[0]["diagnostics"]["plan_attempts"]

@@ -33,6 +33,7 @@ class EvaluationBrowser(unittest.TestCase):
         self.page.on("pageerror", lambda e: self.errors.append(str(e)))
         self.page.add_init_script(GOOGLE)
         self.review = None
+        self.failed_case = False
         self.requests = []
         self.page.route("**/*", self.route)
         self.page.goto("http://localhost:8766/")
@@ -78,6 +79,8 @@ class EvaluationBrowser(unittest.TestCase):
         elif path == "/api/runs/run1/cases/case1/review":
             self.review = request.post_data_json
             reply(self.review)
+        elif path == "/api/runs/run1/cases/case1/rerun":
+            reply(self.run_data())
         elif path == "/api/runs/run1":
             reply(
                 {
@@ -91,6 +94,25 @@ class EvaluationBrowser(unittest.TestCase):
                             "latency_ms": 12,
                             "trace": [],
                             "review": self.review,
+                            "error": {
+                                "code": "plan_rejected",
+                                "stage": "evidence_query",
+                                "rejection_code": "unknown_metric",
+                                "reason": "Unknown metric: churn_rate",
+                            }
+                            if self.failed_case
+                            else None,
+                            "diagnostics": {
+                                "plan_attempts": [
+                                    {
+                                        "attempt": 1,
+                                        "plan": {"steps": [{"metrics": ["churn_rate"]}]},
+                                        "rejections": [{"reason": "Unknown metric: churn_rate"}],
+                                    }
+                                ]
+                            }
+                            if self.failed_case
+                            else None,
                         }
                     ],
                 }
@@ -137,3 +159,19 @@ class EvaluationBrowser(unittest.TestCase):
         # helper must never replace that browser API or the History object.
         self.assertTrue(self.page.evaluate("window.open.toString().includes('[native code]')"))
         self.assertTrue(self.page.evaluate("window.history instanceof History"))
+
+    def test_failure_reason_attempted_plan_and_targeted_rerun(self):
+        self.failed_case = True
+        self.sign_in()
+        self.page.get_by_role("button", name="Open", exact=True).click()
+        self.page.locator("#cases > details > summary").click()
+        expect(self.page.get_by_role("heading", name="Failure diagnosis")).to_be_visible()
+        expect(self.page.get_by_text("Unknown metric: churn_rate", exact=True)).to_be_visible()
+        self.page.get_by_text("Attempted plans and rejection reasons", exact=True).click()
+        expect(self.page.locator("#cases pre").first).to_contain_text("churn_rate")
+        self.page.get_by_role("button", name="Rerun this case", exact=True).click()
+        expect(self.page.locator("#status")).to_contain_text("Run completed")
+        self.assertTrue(
+            any(path.endswith("/rerun") and method == "POST" for path, method, _ in self.requests)
+        )
+        self.assertFalse(self.errors)

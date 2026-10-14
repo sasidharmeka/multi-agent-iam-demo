@@ -21,6 +21,7 @@ from iam_agent.models import (
 from iam_agent.planner import QuestionPlanner
 from iam_agent.policy_rag import PolicyStore
 from iam_agent.reporting import ReportService
+from iam_agent.telemetry import diagnostic_plan, record, safe_reason
 
 logger = logging.getLogger(__name__)
 
@@ -69,8 +70,11 @@ class IAMOrchestrator:
             if allow_actions and self.actions:
                 stage = "conversation_action"
                 question, report_formats, response = await self.actions.prepare(
-                    owner=actor.principal, key=conversation_key, question=question,
-                    history=history, formats=report_formats or [],
+                    owner=actor.principal,
+                    key=conversation_key,
+                    question=question,
+                    history=history,
+                    formats=report_formats or [],
                     source_result_id=source_result_id,
                 )
                 if response is not None:
@@ -78,7 +82,9 @@ class IAMOrchestrator:
             stage = "catalog_retrieval"
             # Evidence validation uses the original message, never an LLM's rewritten instruction.
             retrieval = await self.mcp_client.search_catalog(
-                actor.principal, original_question, history,
+                actor.principal,
+                original_question,
+                history,
             )
             domain_summaries = await self.mcp_client.domain_summaries()
             stage = "question_understanding"
@@ -125,6 +131,7 @@ class IAMOrchestrator:
                                 rejection_reason=rejection_reason,
                                 **limits,
                             )
+                        record("planner.plan", attempt=attempt + 1, plan=diagnostic_plan(plan))
                         stage = "evidence_query"
                         evidence = await self.mcp_client.run_query(
                             actor.principal,
@@ -136,10 +143,21 @@ class IAMOrchestrator:
                     except (ModelOutputError, MCPToolError, ValueError) as exc:
                         if isinstance(exc, MCPToolError) and exc.code != "plan_rejected":
                             raise
+                        record(
+                            "planner.rejection",
+                            attempt=attempt + 1,
+                            code=getattr(exc, "code", "plan_unresolved"),
+                            stage=stage,
+                            error_type=type(exc).__name__,
+                            reason=safe_reason(str(exc)),
+                        )
                         if attempt == 1:
                             raise
                         rejection_reason = str(exc)
-                        logger.info("Repairing rejected analysis plan; reason=%s", rejection_reason)
+                        logger.info(
+                            "Repairing rejected analysis plan; reason=%s",
+                            safe_reason(rejection_reason),
+                        )
                         # A wrong-domain plan must not be repaired against the same narrow menu.
                         context = await self.mcp_client.describe_domains(list(IAMDomain))
                         context["evidence_requirements"] = [
@@ -184,7 +202,10 @@ class IAMOrchestrator:
             if allow_actions and self.actions:
                 if report_formats:
                     _, failures = await self.actions.render(
-                        actor.principal, conversation_key, result, report_formats,
+                        actor.principal,
+                        conversation_key,
+                        result,
+                        report_formats,
                         original_question,
                     )
                     if failures:

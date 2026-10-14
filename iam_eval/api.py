@@ -113,6 +113,10 @@ def create_app(container=None, store=None):
     def start(body: StartRun):
         return app.state.runner.start(body.suite, body.judge)
 
+    @app.post("/api/runs/{run_id}/cases/{case_id}/rerun", dependencies=[Depends(owner)])
+    def rerun_case(run_id: str, case_id: str):
+        return app.state.runner.rerun(run_id, case_id)
+
     @app.get("/api/runs/{run_id}", dependencies=[Depends(owner)])
     def detail(run_id: str):
         run = app.state.store.get(run_id)

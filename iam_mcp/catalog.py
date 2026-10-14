@@ -9,10 +9,13 @@ import yaml
 from pydantic import BaseModel, Field, model_validator
 
 from iam_agent.models import IAMDomain
+from iam_agent.telemetry import safe_reason
 
 
 class CatalogError(ValueError):
-    pass
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.diagnostic = {"code": "catalog_error", "reason": safe_reason(message)}
 
 
 class DomainDefinition(BaseModel):
