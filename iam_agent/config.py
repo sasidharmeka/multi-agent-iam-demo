@@ -38,11 +38,9 @@ class Settings(BaseSettings):
 
     reports_gcs_bucket: str = ""
     workspace_persistence_enabled: bool = False
-    automation_smtp_host: str = ""
-    automation_smtp_port: int = Field(default=587, ge=1, le=65535)
-    automation_smtp_username: str = ""
-    automation_smtp_password: SecretStr = SecretStr("")
-    automation_email_from: str = ""
+    gmail_oauth_client_secret: SecretStr = SecretStr("")
+    gmail_token_encryption_key: SecretStr = SecretStr("")
+    gmail_oauth_redirect_uri: str = ""
     automation_scheduler_audience: str = ""
     automation_scheduler_service_account: str = ""
     firestore_conversations_enabled: bool = False
