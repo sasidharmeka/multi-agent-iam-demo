@@ -152,6 +152,12 @@
         <section id="automations-view" aria-label="Automations">
           <div class="section-heading"><div><h3>Keep an eye on what matters.</h3><p>Schedule IAM reports. Download results or deliver them by email.</p></div><button id="create-automation" class="button" type="button" disabled>＋ Create automation</button></div>
           <p id="automation-notice" class="hint">Sign in to manage your automations.</p>
+          <section class="automation-card" aria-label="Gmail connection">
+            <h3>Send reports from your Gmail</h3>
+            <p id="gmail-connection-status" class="hint">Sign in to connect Gmail for automatic sending.</p>
+            <button id="gmail-connect" class="button secondary" type="button" disabled>Connect Gmail for automatic sending</button>
+            <button id="gmail-disconnect" class="button secondary" type="button" hidden>Disconnect Gmail</button>
+          </section>
           <section id="approval-queue" aria-live="polite">
             <h3>Awaiting email approval</h3>
             <p class="hint">Automations set to prepare drafts appear here for review. Automatic-email automations send to their saved recipients and record delivery in run history.</p>
@@ -190,6 +196,7 @@
         </fieldset>
         <label><input id="automation-send-email" type="checkbox" checked> Automatically email reports after each successful run</label>
         <p id="automation-mail-status" class="hint"></p>
+        <button id="automation-gmail-connect" class="button secondary" type="button" hidden>Connect Gmail for automatic sending</button>
         <div id="automation-auto-email-fields" hidden>
           <label>Recipient email addresses<textarea id="automation-recipients" maxlength="2550" placeholder="person@example.com, team@example.com" aria-describedby="automation-recipient-help"></textarea></label>
           <p id="automation-recipient-help" class="hint">Up to 10 addresses, separated by commas, semicolons, or new lines. Saving with automatic email checked authorizes delivery to these recipients on scheduled and manual runs. Only add people permitted to receive this report. Addresses are hidden from other recipients.</p>
@@ -671,6 +678,7 @@
         setBusy(true);
         try {
           workspaceInfo = await callApi("/web/workspace", {method:"GET"});
+          renderGmailConnection();
           workspaceStatus.className = "";
           workspaceStatus.textContent = workspaceInfo.persistent ? "" : "Temporary workspace: history and automations reset when this server restarts.";
           await refreshChats();
@@ -733,6 +741,52 @@
         }
       }
       populateTimeZones();
+      let gmailConnectWindow = null;
+      function renderGmailConnection() {
+        const gmail = workspaceInfo.gmail || {};
+        document.getElementById("gmail-connection-status").textContent = gmail.connected
+          ? "Connected as " + gmail.email + ". Automatic reports send from this account without per-run approval."
+          : gmail.configured ? "Grant Gmail sending permission once. The app does not request inbox-reading access."
+          : "Gmail OAuth needs administrator setup. You can still run and download reports.";
+        document.getElementById("gmail-connect").hidden = !!gmail.connected;
+        document.getElementById("gmail-connect").disabled = !gmail.configured || !credential;
+        document.getElementById("gmail-disconnect").hidden = !gmail.connected;
+      }
+      async function connectAutomaticGmail() {
+        if (!credential) return;
+        // Open during the click gesture so browsers permit the consent window.
+        const popup = window.open("about:blank", "iam-gmail-connect", "width=520,height=720");
+        if (!popup) { showError(new Error("Allow this app to open the Gmail consent window.")); return; }
+        gmailConnectWindow = popup;
+        try {
+          const result = await callApi("/web/gmail/connect", {method:"POST",body:"{}"});
+          const url = new URL(result.authorization_url);
+          if (url.origin !== "https://accounts.google.com") throw new Error("Invalid Gmail consent URL.");
+          popup.location.href = url.href;
+        } catch (error) { popup.close(); showError(error); }
+      }
+      for (const id of ["gmail-connect", "automation-gmail-connect"]) document.getElementById(id).addEventListener("click", connectAutomaticGmail);
+      window.addEventListener("message", async event => {
+        if (event.origin !== window.location.origin || event.source !== gmailConnectWindow || event.data?.type !== "iam-gmail-connected") return;
+        gmailConnectWindow = null;
+        try {
+          workspaceInfo = await callApi("/web/workspace", {method:"GET"});
+          renderGmailConnection(); deliveryFields();
+          if (!event.data.connected) {
+            document.getElementById("automation-error").textContent = event.data.message;
+            showError(new Error(event.data.message));
+          }
+        } catch (error) { showError(error); }
+      });
+      document.getElementById("gmail-disconnect").addEventListener("click", async () => {
+        if (!window.confirm("Disconnect Gmail? Future automated emails will stop until you reconnect. An email already being sent may still complete.")) return;
+        try {
+          const result = await callApi("/web/gmail/connection", {method:"DELETE"});
+          workspaceInfo = await callApi("/web/workspace", {method:"GET"});
+          renderGmailConnection(); deliveryFields();
+          if (!result.revoked) showError(new Error("Disconnected locally. Remove the app's access in your Google Account to finish revocation."));
+        } catch (error) { showError(error); }
+      });
       let automationEmail = null;
       function emailAutomationButton(getDraft) {
         const button = element("button", "Create automation", "button secondary");
@@ -783,8 +837,11 @@
           input.required = review && field !== "recipient";
         }
         document.getElementById("automation-mail-status").textContent = workspaceInfo.automatic_email_available
-          ? "Automatic delivery is available from " + (workspaceInfo.automatic_email_sender || "the configured report sender") + "."
-          : "Automatic delivery needs a server mail sender configured by your administrator. Reports and email drafts are available meanwhile.";
+          ? "Reports will be sent from " + workspaceInfo.automatic_email_sender + ". No approval is needed for each run."
+          : workspaceInfo.gmail?.configured ? "Connect the same Gmail account you use to sign in. Grant sending permission once to run while you are offline."
+          : "An administrator must finish the app's Gmail OAuth setup before you can connect. Reports remain available in the app.";
+        document.getElementById("automation-gmail-connect").hidden = !auto || workspaceInfo.automatic_email_available;
+        document.getElementById("automation-gmail-connect").disabled = !workspaceInfo.gmail?.configured;
         const automaticFormat = document.getElementById("automation-format-auto").checked;
         for (const input of document.querySelectorAll(".automation-format")) input.disabled = automaticFormat;
         const formats = [...document.querySelectorAll(".automation-format:checked")].map(i => i.value.toUpperCase());
@@ -820,7 +877,7 @@
         if (item.email_template) for (const field of ["recipient", "subject", "body"]) item.email_template[field] = document.getElementById("automation-" + field).value.trim();
         try {
           if (!document.getElementById("automation-format-auto").checked && !item.report_formats.length) throw new Error("Select a report format or choose automatically.");
-          if (item.send_email && item.enabled && !workspaceInfo.automatic_email_available) throw new Error("Automatic email is not configured on the server yet. Uncheck email to save downloadable reports.");
+          if (item.send_email && item.enabled && !workspaceInfo.automatic_email_available) throw new Error("Connect Gmail for automatic sending first, or uncheck email to save reports in the app.");
           if (item.send_email && (!item.recipients.length || item.recipients.length > 10)) throw new Error("Enter between one and ten recipient email addresses.");
           await callApi("/web/automations" + (editingAutomation ? "/" + editingAutomation : ""), {method:editingAutomation ? "PUT" : "POST", body:JSON.stringify(item)});
           automationDialog.close(); await refreshAutomations();
