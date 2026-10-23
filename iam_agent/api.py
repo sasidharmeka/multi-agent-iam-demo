@@ -23,6 +23,7 @@ from iam_agent.authentication import (
     WebAuthenticationError,
 )
 from iam_agent.authorization import AuthorizationError, AuthorizationService, IdentityDirectory
+from iam_agent.automation_mail import AutomationMailer
 from iam_agent.chat import GoogleChatHandler
 from iam_agent.config import Settings, get_settings
 from iam_agent.conversation import ConversationStore
@@ -59,6 +60,7 @@ class Container:
     email_service: EmailService | None = None
     authorization: AuthorizationService | None = None
     workspace: WorkspaceStore | None = None
+    automation_mailer: AutomationMailer | None = None
 
 
 class WebMessageRequest(BaseModel):
@@ -161,6 +163,7 @@ def build_container(settings: Settings | None = None) -> Container:
         chat=GoogleChatHandler(orchestrator),
         report_store=report_store,
         email_service=email_service,
+        automation_mailer=AutomationMailer(settings, report_store),
         authorization=authorization,
         workspace=WorkspaceStore(
             settings.google_cloud_project, persistent=settings.workspace_persistence_enabled,
