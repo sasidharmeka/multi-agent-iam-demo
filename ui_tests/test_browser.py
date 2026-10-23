@@ -73,7 +73,9 @@ class BrowserWorkflow(unittest.TestCase):
         def reply(payload, status=200):
             route.fulfill(status=status, content_type="application/json", body=json.dumps(payload))
         if path == "/web/workspace":
-            reply({"persistent": True, "scheduler_enabled": True}); return
+            reply({"persistent": True, "scheduler_enabled": True,
+                   "automatic_email_available": True,
+                   "automatic_email_sender": "reports@example.com"}); return
         if path == "/web/conversations":
             if request.method == "POST":
                 cid = "chat-" + str(len(self.chats) + 1)
@@ -135,7 +137,9 @@ class BrowserWorkflow(unittest.TestCase):
                 ]}
                 run = {"id": "run-1", "status": "succeeded", "conversation_id": cid,
                        "text": "Scheduled risk analysis complete.", "trigger": "manual",
-                       "started_at": 1800000000}
+                       "started_at": 1800000000, "reports": [REPORT],
+                       "delivery_status": "sent" if self.automations[aid].get("send_email")
+                       else "not_requested"}
                 self.runs[aid] = [run]; reply(run)
             elif path.endswith("/runs"):
                 reply({"runs": self.runs.get(aid, [])})
@@ -294,6 +298,48 @@ class BrowserWorkflow(unittest.TestCase):
         self.assertFalse(self.page_errors)
 
 
+    def test_automatic_email_and_report_formats_round_trip(self):
+        self.page.get_by_role("button", name="◷ Automations", exact=True).click()
+        self.page.get_by_role("button", name="＋ Create automation", exact=True).click()
+        expect(self.page.get_by_label("PDF", exact=True)).to_be_checked()
+        self.page.get_by_label("Name", exact=True).fill("Delivered risk report")
+        self.page.get_by_label("What should the agent analyse?", exact=True).fill("Risk report")
+        auto = self.page.get_by_label("Automatically email reports after each successful run")
+        auto.check()
+        self.page.get_by_label("Recipient email addresses").fill(
+            "one@example.com; two@example.com"
+        )
+        self.page.get_by_label("Excel (.xlsx)", exact=True).check()
+        self.page.get_by_label("Word (.docx)", exact=True).check()
+        self.snapshot("automatic-email-form")
+        self.page.get_by_role("button", name="Save automation", exact=True).click()
+        expect(self.page.get_by_role("heading", name="Delivered risk report")).to_be_visible()
+        item = list(self.automations.values())[0]
+        self.assertEqual(item["recipients"], ["one@example.com", "two@example.com"])
+        self.assertEqual(item["report_formats"], ["pdf", "xlsx", "docx"])
+        self.assertTrue(item["send_email"])
+        self.page.get_by_role("button", name="Edit", exact=True).click()
+        expect(auto).to_be_checked()
+        expect(self.page.get_by_label("Recipient email addresses")).to_have_value(
+            "one@example.com, two@example.com"
+        )
+        self.page.get_by_role("button", name="Cancel", exact=True).click()
+        self.page.get_by_role("button", name="Run now", exact=True).click()
+        expect(self.page.get_by_text("Email delivery: sent", exact=True)).to_be_visible()
+        expect(self.page.locator("#run-history .download")).to_have_count(1)
+        self.snapshot("automatic-email-result")
+        self.assertFalse(self.page_errors)
+
+    def test_empty_report_selection_is_blocked(self):
+        self.page.get_by_role("button", name="◷ Automations", exact=True).click()
+        self.page.get_by_role("button", name="＋ Create automation", exact=True).click()
+        self.page.get_by_label("Name", exact=True).fill("Report")
+        self.page.get_by_label("What should the agent analyse?", exact=True).fill("Risk")
+        self.page.get_by_label("PDF", exact=True).uncheck()
+        self.page.get_by_role("button", name="Save automation", exact=True).click()
+        expect(self.page.get_by_text("Select at least one report format.")).to_be_visible()
+        self.assertFalse(self.automations)
+
     def test_email_draft_opens_prefilled_automation_without_sending(self):
         self.ask("Draft an email with the previous Excel")
         self.page.get_by_label("To — who should receive this?").fill("reviewer@example.com")
@@ -327,7 +373,7 @@ class BrowserWorkflow(unittest.TestCase):
         self.page.get_by_label("identity-risk.xlsx").uncheck()
         self.page.get_by_role("button", name="Preview email").click()
         self.page.locator(".mail-panel").get_by_role("button", name="Create automation").click()
-        expect(self.page.locator("#automation-attachments")).to_have_text("No attachments selected.")
+        expect(self.page.locator("#automation-attachments")).to_contain_text("PDF")
         expect(self.page.locator("#automation-prompt")).to_have_value("Which users are riskiest?")
         self.page.get_by_role("button", name="Cancel", exact=True).click()
         self.assertFalse(self.automations)
