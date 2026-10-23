@@ -11,9 +11,10 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Header, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from iam_agent.authorization import AuthorizationError
+from iam_agent.automation_mail import AutomationMailError
 from iam_agent.chat import _render
 from iam_agent.email_service import EmailError, validate_recipient
 from iam_agent.errors import WorkflowError
@@ -53,6 +54,29 @@ class AutomationInput(BaseModel):
     weekday: int = Field(default=0, ge=0, le=6)
     enabled: bool = True
     email_template: AutomationEmail | None = None
+    send_email: bool = False
+    recipients: list[str] = Field(default_factory=list, max_length=10)
+    report_formats: list[ReportFormat] = Field(
+        default_factory=lambda: [ReportFormat.PDF], min_length=1, max_length=5,
+    )
+
+    @field_validator("recipients")
+    @classmethod
+    def valid_recipients(cls, values):
+        try:
+            return list(dict.fromkeys(validate_recipient(v).casefold() for v in values))
+        except EmailError as exc:
+            raise ValueError("Enter valid recipient email addresses.") from exc
+
+    @model_validator(mode="after")
+    def delivery_requirements(self):
+        if self.send_email and not self.recipients:
+            raise ValueError("Automatic email delivery requires at least one recipient.")
+        # Preserve formats on older draft-based automations when edited by older clients.
+        if "report_formats" not in self.model_fields_set and self.email_template:
+            self.report_formats = self.email_template.formats or [ReportFormat.PDF]
+        self.report_formats = list(dict.fromkeys(self.report_formats))
+        return self
 
     @field_validator("name", "prompt")
     @classmethod
@@ -109,20 +133,24 @@ async def run_automation(runtime, owner, item_id, *, scheduled=False):
               "updated_at": now, "trigger": "schedule" if scheduled else "manual",
               "conversation_id": conversation_id, "name": item["name"]}
     try:
-        # Scheduled tasks are restricted to analysis, even if the prompt asks to send mail.
+        # Model actions remain disabled. Only the saved, explicit delivery setting can send.
         # The owner's current grants are rechecked by the orchestrator on every run.
         template = item.get("email_template")
-        formats = [ReportFormat(f) for f in template["formats"]] if template else []
+        formats = [ReportFormat(f) for f in (
+            item.get("report_formats") or (template or {}).get("formats") or ["pdf"]
+        )]
         answer = await asyncio.wait_for(runtime.chat.orchestrator.answer(
             actor=ChatActor(principal=owner), question=item["prompt"],
             conversation_key=f"web-spaces/browser-demo:{conversation_id}:{owner.casefold()}",
             allow_actions=False,
             report_formats=formats,
-        ), timeout=210)
-        payload = {"text": _render(answer, suggestions=False)}
+        ), timeout=195)
+        payload = {"text": _render(answer, suggestions=False),
+                   "reports": [r.model_dump(mode="json") for r in answer.reports]}
+        result["reports"] = payload["reports"]
+        if not set(formats).issubset({r.format for r in answer.reports}):
+            raise EmailError("A report could not be generated. No email was sent; try again.")
         if template:
-            if not set(formats).issubset({r.format for r in answer.reports}):
-                raise ValueError("A scheduled attachment could not be generated")
             content = await asyncio.wait_for(
                 runtime.chat.orchestrator.actions.author.email(answer, json.dumps({
                     "task": "Write a fresh draft using the current analysis. Use this template "
@@ -130,7 +158,7 @@ async def run_automation(runtime, owner, item_id, *, scheduled=False):
                     "template": template,
                 })), timeout=45,
             )
-            payload["reports"] = [r.model_dump(mode="json") for r in answer.reports]
+        if template and not item.get("send_email"):
             payload["email_draft"] = {
                 "recipient": template["recipient"], "subject": template["subject"],
                 "body": content.body, "source_question": item["prompt"],
@@ -138,7 +166,7 @@ async def run_automation(runtime, owner, item_id, *, scheduled=False):
                 "attachment_ids": [r.report_id for r in answer.reports],
             }
             payload["text"] += "\n\nEmail draft prepared for review. Nothing has been sent."
-        if template:
+        if template and not item.get("send_email"):
             approval = {
                 "automation_id": item_id,
                 "run_id": run_id,
@@ -167,7 +195,42 @@ async def run_automation(runtime, owner, item_id, *, scheduled=False):
         await asyncio.to_thread(
             store.append_exchange, owner, conversation_id, item["prompt"], payload,
         )
-        result.update(status="succeeded", text=payload["text"])
+        result.update(status="succeeded", text=payload["text"], delivery_status="not_requested")
+        if result.get("approval_id"):
+            result["delivery_status"] = "awaiting_approval"
+        if item.get("send_email"):
+            # Persist intent before the network side effect. A timed-out send is never retried.
+            result["delivery_status"] = "sending"
+            await asyncio.to_thread(store.put, "runs", owner, run_id,
+                                    {**result, "automation_id": item_id})
+            try:
+                mailer = getattr(runtime, "automation_mailer", None)
+                if not mailer or not mailer.configured:
+                    raise AutomationMailError("Automatic email is not configured on the server.")
+                receipt = await mailer.send(
+                    owner=owner, recipients=item["recipients"],
+                    subject=template["subject"] if template else item["name"],
+                    body=content.body if template else payload["text"],
+                    reports=answer.reports, run_id=run_id,
+                )
+                result["delivery_status"] = receipt["status"]
+                result["email_delivery"] = receipt
+                if receipt["status"] != "sent":
+                    result["status"] = "partial_failure"
+                    result["text"] += "\n\nEmail was not accepted for every recipient."
+            except Exception as exc:
+                result["status"] = "partial_failure"
+                result["delivery_status"] = (
+                    "unknown" if not isinstance(exc, AutomationMailError) or exc.uncertain
+                    else "failed"
+                )
+                result["delivery_error"] = (
+                    str(exc) if isinstance(exc, AutomationMailError)
+                    else "Email delivery is unconfirmed. Check before running again."
+                )
+                result["text"] += "\n\n" + result["delivery_error"]
+    except EmailError as exc:
+        result["text"] = str(exc)
     except WorkflowError as exc:
         logger.exception("Automation run failed: %s", run_id)
         result.update(
@@ -214,7 +277,12 @@ def workspace_router(get_runtime, verify_identity):
                     runtime.settings.automation_scheduler_audience
                     and runtime.settings.automation_scheduler_service_account
                 ),
-                "delivery": "in-app"}
+                "delivery": "in-app",
+                "automatic_email_available": bool(
+                    runtime.automation_mailer and runtime.automation_mailer.configured
+                ),
+                "automatic_email_sender": runtime.settings.automation_email_from,
+                "durable_reports": bool(runtime.settings.reports_gcs_bucket)}
 
     @router.get("/web/conversations")
     async def conversations(authorization: str | None = Header(default=None)):
@@ -337,6 +405,13 @@ def workspace_router(get_runtime, verify_identity):
         items = await asyncio.to_thread(runtime.workspace.list, "automations", owner)
         return {"automations": [public(i) for i in items]}
 
+    def check_delivery(runtime, request):
+        if request.send_email and request.enabled and not (
+            runtime.automation_mailer and runtime.automation_mailer.configured
+        ):
+            raise HTTPException(503, "Automatic email needs a configured server mail sender. "
+                                "You can save this automation with email off.")
+
     @router.post("/web/automations", status_code=201)
     async def create_automation(request: AutomationInput,
                                 authorization: str | None = Header(default=None)):
@@ -344,7 +419,11 @@ def workspace_router(get_runtime, verify_identity):
         items = await asyncio.to_thread(runtime.workspace.list, "automations", owner)
         if len(items) >= 20:
             raise HTTPException(409, "Limit reached: 20 automations per account")
+        check_delivery(runtime, request)
         spec = request.model_dump()
+        if request.send_email:
+            spec["email_authorized_at"] = time.time()
+            spec["email_authorized_by"] = owner
         now = time.time()
         spec.update(created_at=now, updated_at=now, lease_until=0, last_status="never run",
                     next_run=next_occurrence(spec, now) if spec["enabled"] else None)
@@ -356,7 +435,11 @@ def workspace_router(get_runtime, verify_identity):
                               authorization: str | None = Header(default=None)):
         runtime, owner = await access(authorization)
         await existing(runtime.workspace, "automations", owner, item_id)
+        check_delivery(runtime, request)
         spec = request.model_dump()
+        if request.send_email:
+            spec["email_authorized_at"] = time.time()
+            spec["email_authorized_by"] = owner
         spec["next_run"] = next_occurrence(spec, time.time()) if spec["enabled"] else None
         try:
             item = await asyncio.to_thread(
