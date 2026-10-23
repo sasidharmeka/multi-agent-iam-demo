@@ -11,6 +11,7 @@ from test_orchestrator import FakeMCPClient, FakeModel, build_orchestrator
 from iam_agent.errors import WorkflowError
 from iam_agent.models import AnalysisPlan, QuestionDecomposition
 from iam_agent.planner import QuestionPlanner
+from iam_agent.reporting import ReportService, ReportStore
 from iam_agent.workspace import WorkspaceStore
 from iam_agent.workspace_api import AutomationInput, run_automation
 
@@ -24,6 +25,7 @@ async def test_historical_risk_automation_uses_shared_planner(tmp_path, schedule
     model = FakeModel(data_question=True)
     mcp = FakeMCPClient()
     orchestrator = build_orchestrator(tmp_path, model, mcp)
+    orchestrator.report_service = ReportService(ReportStore())
     store = WorkspaceStore()
     spec = AutomationInput(name=QUESTION, prompt=QUESTION).model_dump()
     store.put("automations", OWNER, "risk", {**spec, "next_run": time.time() - 1})
