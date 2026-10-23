@@ -521,8 +521,8 @@ Never use a browser token, a static shared secret, or an unauthenticated timer.
 In **Automations**, create a named analysis with an hourly, daily, or weekly schedule and
 an IANA time zone. Use **Run now** to test immediately, **Run history** to read saved results,
 and **Open result chat** to continue the analysis. Edit, pause/resume, and archive are supported.
-A paused automation can still be tested with Run Now. Every run generates PDF by default;
-select other formats in the automation form. Files are downloadable from run history.
+A paused automation can still be tested with Run Now. The app selects a suitable report format by default;
+explicit format requests or form selections override automatic selection. Files are downloadable from run history.
 Automatic email is opt-in and uses an authenticated server SMTP account configured via
 Secret Manager; see [automation delivery setup](README.md#automation-reports-and-automatic-email).
 It also applies to Run Now. Existing reviewed Gmail sending remains available. No Gmail
