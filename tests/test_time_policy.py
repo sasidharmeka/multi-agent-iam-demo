@@ -3,9 +3,7 @@ from pathlib import Path
 import pytest
 
 from iam_agent.models import AnalysisPlan, ConversationTurn, QueryStep
-from iam_agent.standard_plans import risk_ranking_plan
 from iam_mcp.catalog import SemanticCatalog
-from iam_mcp.retrieval import CatalogRetriever
 from iam_mcp.time_policy import QueryTimePolicy, has_requested_time_range
 
 CATALOG = SemanticCatalog.from_yaml(
@@ -52,12 +50,3 @@ def test_only_explicit_time_followups_reuse_prior_period():
     assert not has_requested_time_range("Which users may be risky?", [])
 
 
-@pytest.mark.parametrize("question", [
-    "Which Finance users are riskiest?",
-    "Which users are riskiest in 2025?",
-    "Which users are riskiest in Salesforce?",
-    "Which users are riskiest compared with user12?",
-])
-def test_standard_ranking_does_not_discard_additional_constraints(question):
-    context = CatalogRetriever(CATALOG).retrieve(question).catalog_context
-    assert risk_ranking_plan(question, context, 500) is None

@@ -68,10 +68,9 @@ Gemini's semantic plan format.
 | Catalog retriever | Searches all concepts before semantic query planning; combines topic aliases, descriptions, fields, and typo-tolerant matches; retains multiple candidates |
 | Gemini question planner | Resolves follow-ups and classifies general/data/mixed questions using already-retrieved schemas; domain labels do not gate data access |
 | MCP catalog tools | Expose approved domain, concept, field, dimension, metric, and grain descriptions |
-| Gemini query planner | Produces `AnalysisPlan` JSON using catalog vocabulary only |
+| Gemini query planner | Selects concepts and operations, then fills each step using a catalog-derived operation-specific schema |
 | Pydantic models | Reject malformed or structurally unsafe plans |
 | Time policy | Uses all retained dates by default; removes date filters Gemini adds without a user-requested period |
-| Standard plans | Compiles an unambiguous highest-risk ranking into a governed semantic plan without model-generated plan JSON |
 | Query validator | Enforces catalog membership, organizational scope, row/step ceilings, and valid filters/sorts |
 | Evidence coverage validator | Independently checks matched topics, explicit identity filters, and required explanatory fields before any SQL executes |
 | SQL compiler | Maps trusted concepts and metrics to fixed tables and SQL expressions; the only code that creates SQL |
@@ -93,8 +92,8 @@ iam_agent/
   authentication.py      Google web and Google Chat token verification
   authorization.py       Principal allowlist and hierarchy scopes
   planner.py             Gemini decomposition and semantic planning
+  plan_generation.py     Catalog-derived generation schemas by operation
   gemini_contracts.py    Simple provider schemas converted into strict application models
-  standard_plans.py      Governed plans for straightforward highest-risk rankings
   answerer.py            General and evidence-grounded responses
   orchestrator.py        Conversation workflow
   mcp_client.py           Official in-process MCP client
@@ -311,3 +310,20 @@ comparisons, and human review. All evaluation APIs permit only `sasi02.meka@gmai
 Use **Actions → Deploy IAM evaluation dashboard** to create its own URL, then add that URL
 to your Google OAuth client's Authorized JavaScript origins. See [EVALUATION.md](EVALUATION.md)
 for setup, scoring boundaries, ADK compatibility and optional deployment regression gates.
+
+### Plan generation contracts
+
+Both initial planning and repair first request a concept/operation outline, then request
+one details object per step. Record schemas require raw fields and omit metrics.
+Aggregate, rank, and trend schemas require a nonempty metric list whose allowed names
+come from the selected concept. Trend schemas also require date grouping.
+The prompt treats count, average, total, and grouping phrases as semantic clues:
+“top events by risk score” can retrieve sorted records, while “top users by average
+risk” needs a grouped metric. There is no predefined risk-query shortcut.
+
+This uses one outline call plus one detail call per query step, increasing planning
+latency and token usage. Schema constraints reduce malformed outputs but do not
+prove that Gemini chose the right interpretation. Pydantic, authorization, evidence
+coverage, query validation, and the bounded repair attempt remain in place.
+Offline tests verify SDK schema conversion and mocked generation; live model behavior
+and latency must be verified after deployment.
