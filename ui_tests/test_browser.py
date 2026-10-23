@@ -45,6 +45,7 @@ class BrowserWorkflow(unittest.TestCase):
         self.automations = {}
         self.runs = {}
         self.approvals = {}
+        self.gmail_connected = True
         self.page_errors = []
         self.page.on("pageerror", lambda error: self.page_errors.append(str(error)))
         self.page.add_init_script(GOOGLE_STUB)
@@ -74,8 +75,13 @@ class BrowserWorkflow(unittest.TestCase):
             route.fulfill(status=status, content_type="application/json", body=json.dumps(payload))
         if path == "/web/workspace":
             reply({"persistent": True, "scheduler_enabled": True,
-                   "automatic_email_available": True,
-                   "automatic_email_sender": "reports@example.com"}); return
+                   "automatic_email_available": self.gmail_connected,
+                   "automatic_email_sender": "analyst@example.com",
+                   "gmail": {"configured": True, "connected": self.gmail_connected,
+                             "email": "analyst@example.com"}}); return
+        if path == "/web/gmail/connection" and request.method == "DELETE":
+            self.gmail_connected = False
+            reply({"connected": False, "revoked": True}); return
         if path == "/web/conversations":
             if request.method == "POST":
                 cid = "chat-" + str(len(self.chats) + 1)
@@ -298,6 +304,18 @@ class BrowserWorkflow(unittest.TestCase):
         expect(self.page.locator("#messages").get_by_text("Scheduled risk analysis complete.", exact=True)).to_be_visible()
         self.assertFalse(self.page_errors)
 
+
+    def test_gmail_disconnect_updates_automation_delivery_controls(self):
+        self.page.get_by_role("button", name="◷ Automations", exact=True).click()
+        expect(self.page.locator("#gmail-connection-status")).to_contain_text("analyst@example.com")
+        self.page.on("dialog", lambda dialog: dialog.accept())
+        self.page.locator("#gmail-disconnect").click()
+        expect(self.page.locator("#gmail-connect")).to_be_visible()
+        expect(self.page.locator("#gmail-connect")).to_be_enabled()
+        self.page.get_by_role("button", name="＋ Create automation", exact=True).click()
+        expect(self.page.locator("#automation-gmail-connect")).to_be_visible()
+        self.assertFalse(self.gmail_connected)
+        self.assertFalse(self.page_errors)
 
     def test_automatic_email_and_report_formats_round_trip(self):
         self.page.get_by_role("button", name="◷ Automations", exact=True).click()
