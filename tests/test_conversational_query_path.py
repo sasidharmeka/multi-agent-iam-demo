@@ -152,7 +152,7 @@ async def test_screenshot_questions_and_wrong_domain_repair_use_real_mcp(questio
     transport = BigQueryTransport()
     response = await ask(handler(model, transport), question)
     assert "error" not in response, response
-    assert model.plans == (0 if "riskiest" in question else 2)
+    assert model.plans == 2
     assert transport.queries
     assert not any(".stale_access`" in sql for sql in transport.queries)
 
@@ -175,7 +175,7 @@ async def test_cloud_permission_failure_is_named_and_does_not_trigger_replanning
     response = await ask(handler(model, BigQueryTransport(forbidden=True)), question)
     assert response["error"]["code"] == "bigquery_permission"
     assert response["error"]["stage"] == "evidence_query"
-    assert model.plans == 0
+    assert model.plans == 1
 
 
 @pytest.mark.asyncio
@@ -198,20 +198,14 @@ async def test_greeting_has_no_bigquery_access():
 
 
 @pytest.mark.asyncio
-async def test_plain_risk_ranking_does_not_depend_on_generated_plan_json():
+async def test_risk_question_uses_generated_plan_and_rejects_wrong_concept():
     question = "which users are the riskiest"
     model = PlanningModel(target=question, always_wrong=True)
     transport = BigQueryTransport()
     response = await ask(handler(model, transport), question)
-    assert "error" not in response, response
-    assert model.plans == 0
-    assert all(
-        "MAX(t.risk_score)" in sql or "MAX(t.`risk_score`)" in sql
-        for sql in transport.queries
-    )
-    assert all("GROUP BY 1" in sql for sql in transport.queries)
-    assert all("ORDER BY `maximum_risk_score` DESC" in sql for sql in transport.queries)
-    assert all("@start_date" not in sql for sql in transport.queries)
+    assert "error" in response
+    assert model.plans == 2
+    assert transport.queries == []
 
 
 class HistoricalTransport(BigQueryTransport):
