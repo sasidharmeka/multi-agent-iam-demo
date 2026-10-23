@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import io
-import smtplib
 import time
-from unittest.mock import Mock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from docx import Document
@@ -14,21 +14,21 @@ from openpyxl import load_workbook
 from test_workspace import OWNER
 
 from iam_agent.automation_mail import AutomationMailer, AutomationMailError
-from iam_agent.config import Settings
 from iam_agent.workspace_api import run_automation
 
 pytest_plugins = ("test_workspace",)
 
 
 def configure(runtime, monkeypatch):
-    settings = Settings(
-        _env_file=None, automation_smtp_host="smtp.example.com",
-        automation_smtp_username="reports", automation_smtp_password="test-only",
-        automation_email_from="reports@example.com",
+    connection = SimpleNamespace(
+        configured=True,
+        status=AsyncMock(return_value={"configured": True, "connected": True, "email": OWNER}),
+        access_token=AsyncMock(return_value="test-access-token"),
     )
-    runtime.automation_mailer = AutomationMailer(settings, runtime.report_store)
-    send = Mock(return_value={"status": "sent", "accepted": ["one@example.com"],
-                              "failed": [], "message_id": "receipt"})
+    runtime.gmail_connection = connection
+    runtime.automation_mailer = AutomationMailer(connection, runtime.report_store)
+    send = AsyncMock(return_value={"status": "sent", "accepted": ["one@example.com"],
+                                  "failed": [], "message_id": "receipt"})
     monkeypatch.setattr(runtime.automation_mailer, "_send", send)
     return send
 
@@ -72,7 +72,7 @@ def test_opt_in_sends_exact_reports_to_validated_recipients(runtime, client, mon
     assert run["delivery_status"] == "sent"
     message, sender, recipients = send.call_args.args
     assert recipients == ["one@example.com", "two@example.com"]
-    assert sender == "reports@example.com"
+    assert sender == OWNER
     assert message["Reply-To"] == OWNER
     assert "two@example.com" not in str(message["To"])
     assert {a.get_filename() for a in message.iter_attachments()} == {
@@ -97,7 +97,7 @@ def test_unconfigured_sender_and_invalid_recipients_are_rejected(client):
         }).status_code == 422
     assert client.post("/web/automations", json={
         **spec, "recipients": ["one@example.com"],
-    }).status_code == 503
+    }).status_code == 409
     assert client.get("/web/workspace").json()["automatic_email_available"] is False
     assert client.post("/web/automations", json={
         "name": "Risk", "prompt": "Risk", "report_formats": [],
@@ -147,30 +147,6 @@ async def test_repeated_scheduler_dispatch_does_not_send_twice(runtime, client, 
     )
     assert sum(isinstance(r, dict) and r["delivery_status"] == "sent" for r in results) == 1
     assert send.call_count == 1
-
-
-def test_smtp_tls_auth_and_partial_recipient_outcome(runtime, monkeypatch):
-    configure(runtime, monkeypatch)
-    mailer = AutomationMailer(runtime.automation_mailer.settings, runtime.report_store)
-    smtp = Mock()
-    smtp.send_message.return_value = {"two@example.com": (550, b"rejected")}
-    factory = Mock(return_value=smtp)
-    monkeypatch.setattr(smtplib, "SMTP", factory)
-    from email.message import EmailMessage
-    message = EmailMessage()
-    message["Message-ID"] = "test-message"
-    result = mailer._send(message, "reports@example.com", ["one@example.com", "two@example.com"])
-    smtp.starttls.assert_called_once()
-    smtp.login.assert_called_once_with("reports", "test-only")
-    assert result["status"] == "partial"
-    assert result["accepted"] == ["one@example.com"]
-    assert result["failed"] == ["two@example.com"]
-    assert smtp.send_message.call_count == 1
-    smtp.close.assert_called_once()
-    smtp.send_message.side_effect = smtplib.SMTPServerDisconnected("test disconnect")
-    with pytest.raises(AutomationMailError) as failure:
-        mailer._send(message, "reports@example.com", ["one@example.com"])
-    assert failure.value.uncertain
 
 
 def test_explicit_prompt_format_overrides_automatic_choice(client):
