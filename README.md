@@ -1,4 +1,4 @@
-# Conversational IAM analytics, reports, and reviewed email
+# Conversational IAM analytics, reports, and email delivery
 
 This repository turns the 22 BigQuery outputs produced by
 [`sasidharmeka/IAM_NEW_1`](https://github.com/sasidharmeka/IAM_NEW_1) into a
@@ -294,8 +294,8 @@ and prefills the analysis question, current recipient, subject, message template
 attachment formats. The default schedule is daily at 09:00 in the browser's time zone;
 review it and select **Save automation**. Each run refreshes the analysis and report files
 and saves a new email draft in its result conversation. **Open editable draft** restores it
-for the existing preview/send flow. No email is sent by the scheduler. Report files retain
-their existing expiry; use Run Now to regenerate them if a saved attachment has expired.
+for the existing preview/send flow. Automatic sending is a separate opt-in setting described
+below. Configure private Cloud Storage for report downloads that survive instance restarts.
 
 Before deploying this update, complete the one-time `scripts/setup_workspace.sh` setup
 documented in [DEPLOYMENT.md](DEPLOYMENT.md#persistent-workspace-and-scheduled-automations-october-2026).
@@ -327,3 +327,40 @@ prove that Gemini chose the right interpretation. Pydantic, authorization, evide
 coverage, query validation, and the bounded repair attempt remain in place.
 Offline tests verify SDK schema conversion and mocked generation; live model behavior
 and latency must be verified after deployment.
+
+### Automation reports and automatic email
+
+Create or edit an automation to select PDF (default), Excel, Word, CSV or PowerPoint.
+Every successful run saves fresh files in its result chat and run history, whether or
+not email is enabled. Select **Automatically email reports after each successful run**
+and enter up to ten recipient addresses to authorize recurring delivery. Manual Run Now
+also sends when this option is enabled. Recipient addresses are hidden from one another.
+Leaving the option off does not send mail. **Prepare an email for approval instead**
+retains the existing reviewed Gmail workflow.
+
+Automatic email uses a server SMTP account, not the browser's temporary Gmail token.
+Configure these GitHub Environment variables before deploying:
+
+| Variable | Value |
+| --- | --- |
+| `REPORTS_GCS_BUCKET` | Private report bucket provisioned by `scripts/setup_workspace.sh` |
+| `AUTOMATION_SMTP_HOST` | Your mail provider's authenticated SMTP host |
+| `AUTOMATION_SMTP_PORT` | `587` for STARTTLS, or `465` for TLS |
+| `AUTOMATION_SMTP_USERNAME` | SMTP account username |
+| `AUTOMATION_EMAIL_FROM` | Sender address authorized by the provider |
+| `AUTOMATION_SMTP_PASSWORD_SECRET` | GCP Secret Manager reference, e.g. `iam-report-smtp:1` |
+
+Store the provider credential in Secret Manager, never in GitHub variables, prompts,
+or automation records. Grant the runtime service account `roles/secretmanager.secretAccessor`
+on that specific secret. The deployment workflow injects the secret into Cloud Run.
+The sender address is shown in the automation dialog; replies go to the automation owner.
+When SMTP is unconfigured, saving automatic email is blocked with an actionable error;
+downloadable reports and reviewed Gmail drafts remain available.
+
+Delivery is attempted only after all selected reports are generated and saved. The owner's
+current query permissions are rechecked for each run. Run history separates analysis from
+email delivery: sent, partial recipient rejection, failed, or unconfirmed. “Sent” means the
+SMTP server accepted the message, not proof of inbox delivery. Timed-out or uncertain sends
+are never automatically retried; check recipients/provider logs before using Run Now again.
+The schedule lease prevents concurrent runs and repeated dispatch of the same due occurrence.
+A persisted sending state after an interrupted process needs operator investigation.
