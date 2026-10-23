@@ -48,6 +48,26 @@ class WorkspaceStore:
                 self._data[kind, owner, item_id] = copy.deepcopy(item)
         return item
 
+    def mutate_private(self, kind, owner, item_id, update):
+        """Atomic OAuth state/token transition, including across Cloud Run instances."""
+        if kind not in {"gmail_oauth_states", "gmail_connections"}:
+            raise ValueError("Unsupported private collection")
+        owner = owner.casefold()
+        if self.persistent:
+            from google.cloud import firestore
+            ref = self._ref(kind, owner, item_id)
+
+            @firestore.transactional
+            def apply(transaction):
+                snapshot = ref.get(transaction=transaction)
+                value = update(snapshot.to_dict() if snapshot.exists else None)
+                item = {**value, "owner": owner, "id": item_id}
+                transaction.set(ref, item)
+                return item
+            return apply(self.client.transaction())
+        with self._lock:
+            return self.put(kind, owner, item_id, update(self.get(kind, owner, item_id)))
+
     def list(self, kind, owner):
         owner = owner.casefold()
         if self.persistent:
