@@ -17,7 +17,6 @@ from iam_agent.models import (
     IAMDomain,
     QuestionDecomposition,
 )
-from iam_agent.standard_plans import risk_ranking_plan
 from iam_agent.telemetry import traced
 
 TIME_INSTRUCTION = (
@@ -30,15 +29,22 @@ TIME_INSTRUCTION = (
 OutputModel = TypeVar("OutputModel", bound=BaseModel)
 
 QUERY_SHAPE_INSTRUCTION = (
+    "Interpret the whole question, not isolated keywords. Count, how many, total, sum, "
+    "average, mean, minimum, maximum, rate and percentage often request aggregation. "
+    "Per, each, by department/user/application often indicate grouping. "
+    "These are clues, not rules: 'explain average risk' can be general; "
+    "'show stored risk scores' retrieves existing values. 'Top 10 events by risk score' "
+    "is sorted records, while 'top users by average risk' ranks grouped metrics. "
+    "'Daily event counts' is a trend, while 'show events from yesterday' is filtered records. "
+    "Never add a metric solely because a question contains top, highest, by or summary. "
     "Records operations select fields and use empty metrics and dimensions. "
     "Aggregate, rank, and trend operations MUST include at least one metric name from "
     "the selected concept's metrics. Raw numeric fields are not aggregate metrics. "
     "Use dimensions for grouping and sort only by selected dimensions or metrics. "
     "For top individual records ordered by a raw field, use records with fields and "
     "order_by, not rank with empty metrics. Trend also requires event_date as a dimension. "
-    "For highest historical risk per identity, when the catalog permits it, use "
-    "risk_scores, operation rank, metrics [maximum_risk_score], dimensions [user], "
-    "and order_by maximum_risk_score descending. Preserve explicit filters and time ranges. "
+    "Choose measures from the catalog by their meaning; never invent a measure to satisfy "
+    "the schema. Preserve explicit filters and time ranges. "
 )
 
 
@@ -49,6 +55,7 @@ class StructuredModel(Protocol):
         system_instruction: str,
         prompt: str,
         response_model: type[OutputModel],
+        plan_context: dict | None = None,
     ) -> OutputModel: ...
 
 
@@ -173,9 +180,6 @@ class QuestionPlanner:
         maximum_steps: int,
         maximum_rows: int,
     ) -> AnalysisPlan:
-        standard = risk_ranking_plan(question, catalog_context, maximum_rows)
-        if standard is not None:
-            return standard
         payload = {
             "question": question,
             "decomposition": decomposition.model_dump(mode="json"),
@@ -208,6 +212,8 @@ class QuestionPlanner:
                 + json.dumps(payload, default=str, sort_keys=True)
             ),
             response_model=AnalysisPlan,
+            plan_context={"catalog": catalog_context, "maximum_steps": maximum_steps,
+                          "maximum_rows": maximum_rows},
         )
 
     @traced("planner.repair")
@@ -254,5 +260,7 @@ class QuestionPlanner:
                 + json.dumps(payload, default=str, sort_keys=True)
             ),
             response_model=AnalysisPlan,
+            plan_context={"catalog": catalog_context, "maximum_steps": maximum_steps,
+                          "maximum_rows": maximum_rows},
         )
 
