@@ -15,7 +15,9 @@ def risk_ranking_plan(
     allowed = set(
         "which who are is the me show give list rank return users identities user identity "
         "riskiest most risky highest risk score scores please top first and why "
-        "export report reports as in csv excel xlsx pdf word docx all formats".split()
+        "export report reports as in csv excel xlsx pdf word docx all formats "
+        "summary summarize summarise of iam historical stored observed retained history "
+        "across".split()
     )
     requested_limit = re.search(r"\b(?:top|first)\s+(\d+)\b", text)
     if requested_limit:
@@ -23,6 +25,7 @@ def risk_ranking_plan(
     # Never discard an unfamiliar constraint such as a department, identity, date, or app.
     if words - allowed or not (
         "riskiest" in words or {"highest", "risk"} <= words or {"most", "risky"} <= words
+        or ({"top", "risk"} <= words and bool(words & {"score", "scores"}))
     ):
         return None
     concept = next(
