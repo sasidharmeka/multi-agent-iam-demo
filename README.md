@@ -330,10 +330,15 @@ and latency must be verified after deployment.
 
 ### Automation reports and automatic email
 
-Create or edit an automation to select PDF (default), Excel, Word, CSV or PowerPoint.
+Create or edit an automation with **Choose format automatically** (default), or select
+PDF, Excel, Word, CSV or PowerPoint explicitly. In automatic mode, formats requested in the
+question take priority; otherwise actual tabular results use Excel, concise narratives
+use PDF, and long narratives use Word. Explicit form selections take priority over the question.
 Every successful run saves fresh files in its result chat and run history, whether or
-not email is enabled. Select **Automatically email reports after each successful run**
-and enter up to ten recipient addresses to authorize recurring delivery. Manual Run Now
+not email is enabled. **Automatically email reports after each successful run** starts
+checked for new automations. Enter up to ten recipient addresses and save to authorize
+recurring delivery, or uncheck it to keep results in the app. Existing automations retain
+their previous delivery setting. No separate Gmail login or per-run approval is required. Manual Run Now
 also sends when this option is enabled. Recipient addresses are hidden from one another.
 Leaving the option off does not send mail. **Prepare an email for approval instead**
 retains the existing reviewed Gmail workflow.
