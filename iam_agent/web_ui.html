@@ -178,16 +178,17 @@
         <div class="form-row"><label>Time zone<input id="automation-timezone" value="Asia/Kolkata" required list="timezones" placeholder="Type a city or region" autocomplete="off" aria-describedby="timezone-help"><datalist id="timezones"></datalist><span id="timezone-help" class="hint">Type a city or region to filter worldwide time zones.</span></label><label id="weekday-field" hidden>Day<select id="automation-weekday" aria-label="Day"><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select></label></div>
         <fieldset>
           <legend>Report formats</legend>
-          <p class="hint">PDF is selected by default. Each run saves fresh files for download and attaches them when email is enabled.</p>
+          <p class="hint">An explicitly requested format takes priority. Otherwise, the app selects a suitable format from the result: Excel for data tables, PDF for concise narratives, or Word for long narratives. Files are available in the app and attached to emails.</p>
+          <label><input id="automation-format-auto" type="checkbox" checked> Choose format automatically</label>
           <div class="form-row">
-            <label><input class="automation-format" type="checkbox" value="pdf" checked> PDF</label>
+            <label><input class="automation-format" type="checkbox" value="pdf"> PDF</label>
             <label><input class="automation-format" type="checkbox" value="xlsx"> Excel (.xlsx)</label>
             <label><input class="automation-format" type="checkbox" value="docx"> Word (.docx)</label>
             <label><input class="automation-format" type="checkbox" value="csv"> CSV</label>
             <label><input class="automation-format" type="checkbox" value="pptx"> PowerPoint</label>
           </div>
         </fieldset>
-        <label><input id="automation-send-email" type="checkbox"> Automatically email reports after each successful run</label>
+        <label><input id="automation-send-email" type="checkbox" checked> Automatically email reports after each successful run</label>
         <p id="automation-mail-status" class="hint"></p>
         <div id="automation-auto-email-fields" hidden>
           <label>Recipient email addresses<textarea id="automation-recipients" maxlength="2550" placeholder="person@example.com, team@example.com" aria-describedby="automation-recipient-help"></textarea></label>
@@ -757,10 +758,11 @@
         document.getElementById("automation-enabled").checked = item?.enabled ?? true;
         document.getElementById("automation-error").textContent = "";
         automationEmail = item?.email_template ? {...item.email_template} : null;
-        document.getElementById("automation-send-email").checked = !!item?.send_email;
-        document.getElementById("automation-review-email").checked = !!automationEmail && !item?.send_email;
-        document.getElementById("automation-recipients").value = (item?.recipients || []).join(", ");
-        const formats = item?.report_formats?.length ? item.report_formats : automationEmail?.formats?.length ? automationEmail.formats : ["pdf"];
+        document.getElementById("automation-send-email").checked = item?.id ? !!item.send_email : true;
+        document.getElementById("automation-review-email").checked = !!automationEmail && !!item?.id && !item.send_email;
+        document.getElementById("automation-recipients").value = (item?.recipients || (automationEmail?.recipient ? [automationEmail.recipient] : [])).join(", ");
+        const formats = item?.report_formats ?? automationEmail?.formats ?? [];
+        document.getElementById("automation-format-auto").checked = !formats.length;
         for (const input of document.querySelectorAll(".automation-format")) input.checked = formats.includes(input.value);
         for (const field of ["recipient", "subject", "body"]) {
           document.getElementById("automation-" + field).value = automationEmail?.[field] || ({subject:item?.name || "IAM report",body:"Summarise the latest analysis."}[field] || "");
@@ -783,8 +785,12 @@
         document.getElementById("automation-mail-status").textContent = workspaceInfo.automatic_email_available
           ? "Automatic delivery is available from " + (workspaceInfo.automatic_email_sender || "the configured report sender") + "."
           : "Automatic delivery needs a server mail sender configured by your administrator. Reports and email drafts are available meanwhile.";
+        const automaticFormat = document.getElementById("automation-format-auto").checked;
+        for (const input of document.querySelectorAll(".automation-format")) input.disabled = automaticFormat;
         const formats = [...document.querySelectorAll(".automation-format:checked")].map(i => i.value.toUpperCase());
-        document.getElementById("automation-attachments").textContent = "Attachments regenerated each run: " + formats.join(", ");
+        document.getElementById("automation-attachments").textContent = automaticFormat
+          ? "A suitable report format is selected each run unless you specify one in the question."
+          : "Attachments regenerated each run: " + formats.join(", ");
       }
       for (const id of ["automation-send-email", "automation-review-email"]) {
         document.getElementById(id).addEventListener("change", event => {
@@ -793,6 +799,7 @@
         });
       }
       for (const input of document.querySelectorAll(".automation-format")) input.addEventListener("change", deliveryFields);
+      document.getElementById("automation-format-auto").addEventListener("change", deliveryFields);
       document.getElementById("create-automation").addEventListener("click", () => editAutomation());
       document.getElementById("automation-cancel").addEventListener("click", () => automationDialog.close());
       function automationSpec(item) {
@@ -808,11 +815,11 @@
         item.enabled = document.getElementById("automation-enabled").checked;
         item.send_email = document.getElementById("automation-send-email").checked;
         item.recipients = document.getElementById("automation-recipients").value.split(/[,;\n]+/).map(v => v.trim()).filter(Boolean);
-        item.report_formats = [...document.querySelectorAll(".automation-format:checked")].map(i => i.value);
-        item.email_template = document.getElementById("automation-review-email").checked ? {formats:item.report_formats} : null;
+        item.report_formats = document.getElementById("automation-format-auto").checked ? [] : [...document.querySelectorAll(".automation-format:checked")].map(i => i.value);
+        item.email_template = document.getElementById("automation-review-email").checked ? {formats:item.report_formats} : item.send_email && automationEmail ? {...automationEmail, formats:item.report_formats} : null;
         if (item.email_template) for (const field of ["recipient", "subject", "body"]) item.email_template[field] = document.getElementById("automation-" + field).value.trim();
         try {
-          if (!item.report_formats.length) throw new Error("Select at least one report format.");
+          if (!document.getElementById("automation-format-auto").checked && !item.report_formats.length) throw new Error("Select a report format or choose automatically.");
           if (item.send_email && item.enabled && !workspaceInfo.automatic_email_available) throw new Error("Automatic email is not configured on the server yet. Uncheck email to save downloadable reports.");
           if (item.send_email && (!item.recipients.length || item.recipients.length > 10)) throw new Error("Enter between one and ten recipient email addresses.");
           await callApi("/web/automations" + (editingAutomation ? "/" + editingAutomation : ""), {method:editingAutomation ? "PUT" : "POST", body:JSON.stringify(item)});
@@ -837,7 +844,7 @@
           const card = element("article", "", "automation-card");
           card.append(element("span", item.enabled ? "Active" : "Paused", "badge" + (item.enabled ? "" : " paused")), element("h4", item.name), element("p", item.prompt, "task-prompt"));
           if (item.send_email) card.appendChild(element("p", "Automatic email to " + (item.recipients || []).join(", "), "hint"));
-          card.appendChild(element("p", "Reports: " + (item.report_formats || item.email_template?.formats || ["pdf"]).map(f => f.toUpperCase()).join(", "), "hint"));
+          card.appendChild(element("p", "Reports: " + ((item.report_formats || item.email_template?.formats || []).length ? (item.report_formats || item.email_template.formats).map(f => f.toUpperCase()).join(", ") : "Automatic selection"), "hint"));
           if (item.email_template && !item.send_email) card.appendChild(element("p", "Email draft for " + (item.email_template.recipient || "recipient to be added") + " · Review before sending", "hint"));
           const days = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
           const schedule = item.frequency === "hourly" ? "Every hour" : (item.frequency === "weekly" ? "Every " + days[item.weekday] : "Every day") + " at " + item.time;
