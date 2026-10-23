@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from iam_agent.authorization import AuthorizationError
 from iam_agent.chat import _render
 from iam_agent.email_service import EmailError, validate_recipient
+from iam_agent.errors import WorkflowError
 from iam_agent.models import ChatActor, EmailContent, ReportDescriptor, ReportFormat
 
 logger = logging.getLogger(__name__)
@@ -167,6 +168,12 @@ async def run_automation(runtime, owner, item_id, *, scheduled=False):
             store.append_exchange, owner, conversation_id, item["prompt"], payload,
         )
         result.update(status="succeeded", text=payload["text"])
+    except WorkflowError as exc:
+        logger.exception("Automation run failed: %s", run_id)
+        result.update(
+            text=f"{exc} Reference: {exc.reference}",
+            error_code=exc.code, error_stage=exc.stage, error_reference=exc.reference,
+        )
     except Exception:
         logger.exception("Automation run failed: %s", run_id)
         result["text"] = "Analysis failed. Check access and service availability, then run again."
