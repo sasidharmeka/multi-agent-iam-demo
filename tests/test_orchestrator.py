@@ -34,7 +34,9 @@ class FakeModel:
         self.data_question = data_question
         self.response_models: list[type] = []
 
-    async def generate_structured(self, *, system_instruction, prompt, response_model):
+    async def generate_structured(
+        self, *, system_instruction, prompt, response_model, plan_context=None,
+    ):
         self.response_models.append(response_model)
         if response_model is QuestionDecomposition:
             if self.data_question:
@@ -164,7 +166,7 @@ async def test_data_question_uses_mcp_plan_evidence_and_grounded_answer(tmp_path
     assert result.answer.sources == ["risk_scores"]
     assert mcp.described == []  # Candidate schemas are retrieved before Gemini's domain choice.
     assert len(mcp.plans) == 1
-    assert model.response_models == [QuestionDecomposition, AnalystAnswer]
+    assert model.response_models == [QuestionDecomposition, AnalysisPlan, AnalystAnswer]
 
 
 @pytest.mark.asyncio
@@ -204,12 +206,15 @@ async def test_rejected_plan_is_repaired_once_before_answering(tmp_path) -> None
     assert model.response_models == [
         QuestionDecomposition,
         AnalysisPlan,
+        AnalysisPlan,
         AnalystAnswer,
     ]
 
 
 class EmptyDomainModel(FakeModel):
-    async def generate_structured(self, *, system_instruction, prompt, response_model):
+    async def generate_structured(
+        self, *, system_instruction, prompt, response_model, plan_context=None,
+    ):
         if response_model is QuestionDecomposition:
             return QuestionDecomposition(
                 answer_mode=AnswerMode.DATA,
