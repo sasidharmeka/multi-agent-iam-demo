@@ -277,6 +277,7 @@ class BrowserWorkflow(unittest.TestCase):
     def test_create_edit_pause_run_automation_and_open_result(self):
         self.page.get_by_role("button", name="◷ Automations", exact=True).click()
         self.page.get_by_role("button", name="＋ Create automation", exact=True).click()
+        self.page.get_by_label("Automatically email reports after each successful run").uncheck()
         self.page.get_by_label("Name", exact=True).fill("Morning IAM review")
         self.page.get_by_label("What should the agent analyse?", exact=True).fill("Summarise risk")
         self.page.get_by_label("Frequency", exact=True).select_option("weekly")
@@ -301,7 +302,10 @@ class BrowserWorkflow(unittest.TestCase):
     def test_automatic_email_and_report_formats_round_trip(self):
         self.page.get_by_role("button", name="◷ Automations", exact=True).click()
         self.page.get_by_role("button", name="＋ Create automation", exact=True).click()
-        expect(self.page.get_by_label("PDF", exact=True)).to_be_checked()
+        expect(self.page.get_by_label("Choose format automatically", exact=True)).to_be_checked()
+        expect(self.page.get_by_label("Automatically email reports after each successful run")).to_be_checked()
+        self.page.get_by_label("Choose format automatically", exact=True).uncheck()
+        self.page.get_by_label("PDF", exact=True).check()
         self.page.get_by_label("Name", exact=True).fill("Delivered risk report")
         self.page.get_by_label("What should the agent analyse?", exact=True).fill("Risk report")
         auto = self.page.get_by_label("Automatically email reports after each successful run")
@@ -330,14 +334,32 @@ class BrowserWorkflow(unittest.TestCase):
         self.snapshot("automatic-email-result")
         self.assertFalse(self.page_errors)
 
+    def test_default_email_requires_recipients_and_uses_auto_format(self):
+        self.page.get_by_role("button", name="◷ Automations", exact=True).click()
+        self.page.get_by_role("button", name="＋ Create automation", exact=True).click()
+        self.page.get_by_label("Name", exact=True).fill("Automatic report")
+        self.page.get_by_label("What should the agent analyse?", exact=True).fill("Risk")
+        self.page.get_by_role("button", name="Save automation", exact=True).click()
+        expect(self.page.locator("#automation-dialog")).to_be_visible()
+        self.assertFalse(self.automations)
+        self.page.get_by_label("Recipient email addresses").fill("one@example.com")
+        self.page.get_by_role("button", name="Save automation", exact=True).click()
+        expect(self.page.get_by_role("heading", name="Automatic report")).to_be_visible()
+        item = list(self.automations.values())[0]
+        self.assertTrue(item["send_email"])
+        self.assertEqual(item["report_formats"], [])
+        self.assertEqual(item["recipients"], ["one@example.com"])
+        self.assertFalse(any(url.endswith("/send") for url, _ in self.requests))
+
     def test_empty_report_selection_is_blocked(self):
         self.page.get_by_role("button", name="◷ Automations", exact=True).click()
         self.page.get_by_role("button", name="＋ Create automation", exact=True).click()
         self.page.get_by_label("Name", exact=True).fill("Report")
         self.page.get_by_label("What should the agent analyse?", exact=True).fill("Risk")
-        self.page.get_by_label("PDF", exact=True).uncheck()
+        self.page.get_by_label("Automatically email reports after each successful run").uncheck()
+        self.page.get_by_label("Choose format automatically", exact=True).uncheck()
         self.page.get_by_role("button", name="Save automation", exact=True).click()
-        expect(self.page.get_by_text("Select at least one report format.")).to_be_visible()
+        expect(self.page.get_by_text("Select a report format or choose automatically.")).to_be_visible()
         self.assertFalse(self.automations)
 
     def test_email_draft_opens_prefilled_automation_without_sending(self):
@@ -350,6 +372,7 @@ class BrowserWorkflow(unittest.TestCase):
         expect(self.page.get_by_role("heading", name="Create automation", exact=True)).to_be_visible()
         expect(self.page.locator("#automation-name")).to_have_value("Leadership review")
         expect(self.page.locator("#automation-prompt")).to_have_value("Which users are riskiest?")
+        self.page.get_by_label("Prepare an email for approval instead").check()
         expect(self.page.locator("#automation-recipient")).to_have_value("reviewer@example.com")
         expect(self.page.locator("#automation-body")).to_have_value("Summarise the latest risk evidence.")
         expect(self.page.locator("#automation-frequency")).to_have_value("daily")
@@ -373,7 +396,8 @@ class BrowserWorkflow(unittest.TestCase):
         self.page.get_by_label("identity-risk.xlsx").uncheck()
         self.page.get_by_role("button", name="Preview email").click()
         self.page.locator(".mail-panel").get_by_role("button", name="Create automation").click()
-        expect(self.page.locator("#automation-attachments")).to_contain_text("PDF")
+        self.page.get_by_label("Prepare an email for approval instead").check()
+        expect(self.page.locator("#automation-attachments")).to_contain_text("suitable report format")
         expect(self.page.locator("#automation-prompt")).to_have_value("Which users are riskiest?")
         self.page.get_by_role("button", name="Cancel", exact=True).click()
         self.assertFalse(self.automations)
