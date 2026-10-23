@@ -16,3 +16,4 @@ google-cloud-firestore>=2.19,<3
 tzdata>=2025.2
 
 google-cloud-storage>=2.18,<4
+cryptography>=44,<51
