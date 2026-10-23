@@ -41,13 +41,13 @@ def create(client, **extra):
     return "/web/automations/" + response.json()["id"]
 
 
-def test_pdf_default_and_all_selected_files_download_without_email(runtime, client):
+def test_automatic_format_and_all_selected_files_download_without_email(runtime, client):
     path = create(client)
     result = client.post(path + "/run").json()
     assert result["delivery_status"] == "not_requested"
-    assert [r["format"] for r in result["reports"]] == ["pdf"]
+    assert [r["format"] for r in result["reports"]] == ["xlsx"]
     report = result["reports"][0]
-    assert client.get(report["download_url"]).content.startswith(b"%PDF")
+    assert load_workbook(io.BytesIO(client.get(report["download_url"]).content)).sheetnames
     assert client.get(report["download_url"],
                       headers={"Authorization": "Bearer other"}).status_code == 404
     history = client.get("/web/conversations/" + result["conversation_id"]).json()
@@ -101,7 +101,7 @@ def test_unconfigured_sender_and_invalid_recipients_are_rejected(client):
     assert client.get("/web/workspace").json()["automatic_email_available"] is False
     assert client.post("/web/automations", json={
         "name": "Risk", "prompt": "Risk", "report_formats": [],
-    }).status_code == 422
+    }).status_code == 201
 
 
 @pytest.mark.parametrize("uncertain", [False, True])
@@ -171,3 +171,24 @@ def test_smtp_tls_auth_and_partial_recipient_outcome(runtime, monkeypatch):
     with pytest.raises(AutomationMailError) as failure:
         mailer._send(message, "reports@example.com", ["one@example.com"])
     assert failure.value.uncertain
+
+
+def test_explicit_prompt_format_overrides_automatic_choice(client):
+    path = create(client, prompt="Summarise risk as a Word document")
+    result = client.post(path + "/run").json()
+    assert result["report_formats"] == ["docx"]
+    assert result["reports"][0]["format"] == "docx"
+    path = create(client, prompt="Summarise risk as a Word document", report_formats=["pdf"])
+    result = client.post(path + "/run").json()
+    assert result["report_formats"] == ["pdf"]
+
+
+def test_narrative_auto_format_uses_content():
+    from test_reporting import sample_result
+
+    from iam_agent.workspace_api import suitable_report_formats
+    result = sample_result()
+    result.evidence = None
+    assert suitable_report_formats(result) == ["pdf"]
+    result.answer.answer = "Long narrative. " * 500
+    assert suitable_report_formats(result) == ["docx"]
