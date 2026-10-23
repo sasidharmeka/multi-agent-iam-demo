@@ -32,10 +32,18 @@ class GeminiStep(BaseModel):
     step_id: str
     purpose: str
     concept: str
-    operation: QueryOperation
-    fields: list[str]
-    metrics: list[str]
-    dimensions: list[str]
+    operation: QueryOperation = Field(description=(
+        "records selects raw fields, including sorted top records. "
+        "aggregate, rank and trend require nonempty catalog metrics."
+    ))
+    fields: list[str] = Field(description="Raw selectable fields for records; [] for aggregation.")
+    metrics: list[str] = Field(description=(
+        "At least one catalog metric for aggregate, rank or trend; [] only for records. "
+        "Use metric names such as maximum_risk_score, not raw fields such as risk_score."
+    ))
+    dimensions: list[str] = Field(description=(
+        "Grouping dimensions for metrics; [] for records. Trend must include event_date."
+    ))
     filters: list[GeminiFilter]
     time_range_days: int | None
     order_by: list[QuerySort]
