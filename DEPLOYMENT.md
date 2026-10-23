@@ -523,10 +523,10 @@ an IANA time zone. Use **Run now** to test immediately, **Run history** to read 
 and **Open result chat** to continue the analysis. Edit, pause/resume, and archive are supported.
 A paused automation can still be tested with Run Now. The app selects a suitable report format by default;
 explicit format requests or form selections override automatic selection. Files are downloadable from run history.
-Automatic email is opt-in and uses an authenticated server SMTP account configured via
-Secret Manager; see [automation delivery setup](README.md#automation-reports-and-automatic-email).
-It also applies to Run Now. Existing reviewed Gmail sending remains available. No Gmail
-access token is stored. Model action tools stay disabled during scheduled analysis; only
+Automatic email uses the owner’s Gmail account after one-time offline sending consent;
+see [Gmail setup](#automatic-gmail-setup). It also applies to Run Now. Existing reviewed
+Gmail sending remains available. Refresh tokens are encrypted in Firestore; access tokens
+are temporary and not persisted. Model action tools stay disabled during scheduled analysis; only
 the explicitly saved delivery configuration authorizes the server-side send.
 
 Operational behavior:
@@ -553,6 +553,42 @@ If schedules do not fire, check the job's last execution in Cloud Scheduler, the
 OIDC audience, and Cloud Run logs. If Firestore requests fail, verify the default database
 exists and the runtime account has `roles/datastore.user`. The deployment fails with an
 instruction to run the setup script if it cannot manage the dispatcher job.
+
+
+## Automatic Gmail setup
+
+1. Enable `gmail.googleapis.com` and `secretmanager.googleapis.com` in the OAuth client's
+   project (the workspace setup script includes both). Use the existing **Web application**
+   OAuth client whose ID is `WEB_GOOGLE_CLIENT_ID`.
+2. Add the exact deployed service URL plus `/web/gmail/callback` to that client's
+   **Authorized redirect URIs**. For this deployment:
+   `https://iam-agent-fcptehyn4q-uc.a.run.app/web/gmail/callback`.
+   Keep the existing Authorized JavaScript origin for sign-in. The workflow sets the
+   matching `GMAIL_OAUTH_REDIRECT_URI` on Cloud Run.
+3. Configure the consent screen for `openid`, `email`, and
+   `https://www.googleapis.com/auth/gmail.send`. External apps in Testing must list their
+   test users; their offline grants expire after seven days with Gmail scope. For durable
+   production use, publish the consent configuration and complete any Google verification
+   required for this sensitive scope. Revocation or account policy can still require reconnecting.
+4. Store the OAuth client secret in Secret Manager. Generate a separate Fernet key using
+   `python3 -c 'import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())'`
+   and store it as a second secret. Never commit or paste these values into chat, GitHub
+   variables, or automation definitions. Grant the runtime service account
+   `roles/secretmanager.secretAccessor` on each specific secret.
+5. Set GitHub Environment variables `GMAIL_OAUTH_CLIENT_SECRET_SECRET` and
+   `GMAIL_TOKEN_ENCRYPTION_KEY_SECRET` to the respective `secret-name:numeric-version`
+   references. Set both together. Deploy using **Deploy read-only IAM agent**.
+   The workflow mounts these secrets and removes the obsolete SMTP password mount.
+6. Sign in, open Automations, select **Connect Gmail for automatic sending**, and consent
+   using that same account. Save recipients and enable automatic email. Test with Run Now
+   and check both run history and Gmail Sent.
+
+Keep the encryption key stable across deployments. Changing it without migrating existing
+ciphertext makes old connections unreadable and requires users to reconnect. Firestore
+connection/state records must remain server-only; never expose them through client rules.
+Disconnect stops future sends, but a send already submitted to Gmail may finish. A failed
+remote revocation is shown in the UI with instructions to remove access in Google Account.
+This setup is application administration; users need no SMTP credentials or app passwords.
 
 
 ## Separate evaluation dashboard

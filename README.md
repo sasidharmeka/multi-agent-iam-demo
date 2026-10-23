@@ -338,34 +338,36 @@ Every successful run saves fresh files in its result chat and run history, wheth
 not email is enabled. **Automatically email reports after each successful run** starts
 checked for new automations. Enter up to ten recipient addresses and save to authorize
 recurring delivery, or uncheck it to keep results in the app. Existing automations retain
-their previous delivery setting. No separate Gmail login or per-run approval is required. Manual Run Now
-also sends when this option is enabled. Recipient addresses are hidden from one another.
+their previous delivery setting. Connect Gmail once to authorize sending from the same
+Google account used to sign into the app. No per-run approval is required. Manual Run Now
+also sends when enabled. Recipient addresses are hidden from one another.
 Leaving the option off does not send mail. **Prepare an email for approval instead**
 retains the existing reviewed Gmail workflow.
 
-Automatic email uses a server SMTP account, not the browser's temporary Gmail token.
-Configure these GitHub Environment variables before deploying:
+Automatic email uses each owner's Gmail account with offline OAuth permission. The app
+requests sending permission, not inbox-reading access. Refresh tokens are encrypted in
+server-only workspace storage; access tokens are temporary and never sent to the model
+or browser. Disconnect removes the saved grant and attempts Google revocation. Expired
+or revoked permission requires reconnecting; reports remain downloadable after delivery fails.
+
+An administrator must configure the Google OAuth web client and these GitHub Environment
+variables once, then deploy (see [Gmail setup](DEPLOYMENT.md#automatic-gmail-setup)):
 
 | Variable | Value |
 | --- | --- |
 | `REPORTS_GCS_BUCKET` | Private report bucket provisioned by `scripts/setup_workspace.sh` |
-| `AUTOMATION_SMTP_HOST` | Your mail provider's authenticated SMTP host |
-| `AUTOMATION_SMTP_PORT` | `587` for STARTTLS, or `465` for TLS |
-| `AUTOMATION_SMTP_USERNAME` | SMTP account username |
-| `AUTOMATION_EMAIL_FROM` | Sender address authorized by the provider |
-| `AUTOMATION_SMTP_PASSWORD_SECRET` | GCP Secret Manager reference, e.g. `iam-report-smtp:1` |
+| `GMAIL_OAUTH_CLIENT_SECRET_SECRET` | Secret Manager reference for the existing sign-in web client's secret, e.g. `iam-gmail-client:1` |
+| `GMAIL_TOKEN_ENCRYPTION_KEY_SECRET` | Secret Manager reference for a Fernet encryption key, e.g. `iam-gmail-token-key:1` |
 
-Store the provider credential in Secret Manager, never in GitHub variables, prompts,
-or automation records. Grant the runtime service account `roles/secretmanager.secretAccessor`
-on that specific secret. The deployment workflow injects the secret into Cloud Run.
-The sender address is shown in the automation dialog; replies go to the automation owner.
-When SMTP is unconfigured, saving automatic email is blocked with an actionable error;
-downloadable reports and reviewed Gmail drafts remain available.
+Users then click **Connect Gmail for automatic sending** in Automations and approve
+Google's sending permission once. They do not configure SMTP or app passwords. Sign-in
+verifies identity; sending mail requires this additional permission. When server setup
+is missing, downloadable reports and reviewed Gmail drafts remain available.
 
 Delivery is attempted only after all selected reports are generated and saved. The owner's
 current query permissions are rechecked for each run. Run history separates analysis from
-email delivery: sent, partial recipient rejection, failed, or unconfirmed. “Sent” means the
-SMTP server accepted the message, not proof of inbox delivery. Timed-out or uncertain sends
-are never automatically retried; check recipients/provider logs before using Run Now again.
+email delivery: sent, failed, or unconfirmed. “Sent” means Gmail accepted the message,
+not proof of inbox delivery. Timed-out or uncertain sends are never automatically retried;
+check Gmail Sent and recipients before using Run Now again.
 The schedule lease prevents concurrent runs and repeated dispatch of the same due occurrence.
 A persisted sending state after an interrupted process needs operator investigation.

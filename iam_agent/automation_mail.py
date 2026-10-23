@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
-import smtplib
-import ssl
+import base64
 from email.message import EmailMessage
 from email.policy import SMTP
+
+import httpx
 
 from iam_agent.email_service import EmailError, validate_recipient
 
@@ -18,15 +18,17 @@ class AutomationMailError(EmailError):
 
 
 class AutomationMailer:
-    def __init__(self, settings, reports):
-        self.settings = settings
+    def __init__(self, connection, reports, *, transport=None):
+        self.connection = connection
         self.reports = reports
+        self.transport = transport
 
     @property
     def configured(self) -> bool:
-        s = self.settings
-        return bool(s.automation_smtp_host and s.automation_smtp_username
-                    and s.automation_smtp_password.get_secret_value() and s.automation_email_from)
+        return self.connection.configured
+
+    async def ready(self, owner):
+        return (await self.connection.status(owner))["connected"]
 
     async def send(self, *, owner, recipients, subject, body, reports, run_id):
         if not self.configured:
@@ -37,11 +39,12 @@ class AutomationMailer:
         if not subject.strip() or len(subject) > 200 or "\r" in subject or "\n" in subject:
             raise AutomationMailError("The email subject must be a single line.")
         message = EmailMessage(policy=SMTP)
-        sender = validate_recipient(self.settings.automation_email_from)
+        sender = validate_recipient(owner)
         message["From"] = sender
         message["Reply-To"] = validate_recipient(owner)
         # Envelope recipients receive the email without exposing each other's addresses.
         message["To"] = "undisclosed-recipients:;"
+        message["Bcc"] = ", ".join(recipients)
         message["Subject"] = subject
         message["Message-ID"] = f"<iam-{run_id}@{sender.split('@')[1]}>"
         message.set_content(body)
@@ -56,48 +59,36 @@ class AutomationMailer:
                                    filename=artifact.filename)
         if len(message.as_bytes()) > 20_000_000:
             raise AutomationMailError("The email exceeds the 20 MB limit; download reports in app.")
-        try:
-            return await asyncio.wait_for(
-                asyncio.to_thread(self._send, message, sender, recipients), timeout=45,
-            )
-        except TimeoutError as exc:
-            # The worker may have submitted DATA already. Never retry automatically.
-            raise AutomationMailError(
-                "Email delivery is unconfirmed. Check with recipients before running again.",
-                uncertain=True,
-            ) from exc
+        return await self._send(message, owner, recipients)
 
-    def _send(self, message, sender, recipients):
-        s = self.settings
-        connection = None
-        submitting = False
+    async def _send(self, message, owner, recipients):
         try:
-            context = ssl.create_default_context()
-            if s.automation_smtp_port == 465:
-                connection = smtplib.SMTP_SSL(s.automation_smtp_host, 465,
-                                             timeout=15, context=context)
-            else:
-                connection = smtplib.SMTP(s.automation_smtp_host, s.automation_smtp_port,
-                                         timeout=15)
-                connection.starttls(context=context)
-            connection.login(s.automation_smtp_username,
-                             s.automation_smtp_password.get_secret_value())
-            submitting = True
-            refused = connection.send_message(message, from_addr=sender, to_addrs=recipients)
-            return {"status": "partial" if refused else "sent",
-                    "accepted": [r for r in recipients if r not in refused],
-                    "failed": list(refused), "message_id": str(message["Message-ID"])}
-        except (smtplib.SMTPRecipientsRefused, smtplib.SMTPSenderRefused,
-                smtplib.SMTPDataError) as exc:
-            raise AutomationMailError("The mail server rejected this email. Reports are saved.") \
-                from exc
-        except (OSError, smtplib.SMTPException) as exc:
+            access_token = await self.connection.access_token(owner)
+        except EmailError as exc:
+            raise AutomationMailError(str(exc)) from exc
+        raw = base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
+        try:
+            async with httpx.AsyncClient(timeout=30, transport=self.transport) as client:
+                response = await client.post(
+                    "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+                    headers={"Authorization": "Bearer " + access_token}, json={"raw": raw},
+                )
+        except httpx.HTTPError as exc:
             raise AutomationMailError(
-                "Email delivery is unconfirmed. Check with recipients before running again."
-                if submitting else "Could not connect or authenticate to the mail server.",
-                uncertain=submitting,
+                "Gmail delivery is unconfirmed. Check Sent before running again.", uncertain=True,
             ) from exc
-        finally:
-            if connection is not None:
-                # QUIT failure after successful DATA must not turn a confirmed send into a retry.
-                connection.close()
+        if response.status_code >= 500:
+            raise AutomationMailError(
+                "Gmail delivery is unconfirmed. Check Sent before running again.", uncertain=True,
+            )
+        if response.status_code >= 400:
+            raise AutomationMailError(
+                "Gmail rejected this email. Check sending permission and quota, or reconnect Gmail."
+            )
+        try:
+            message_id = response.json()["id"]
+        except (KeyError, ValueError) as exc:
+            raise AutomationMailError("Gmail delivery is unconfirmed. Check Sent before retrying.",
+                                      uncertain=True) from exc
+        return {"status": "sent", "accepted": recipients, "failed": [],
+                "message_id": str(message_id)}

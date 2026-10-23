@@ -7,6 +7,7 @@ set -euo pipefail
 : "${DEPLOY_SERVICE_ACCOUNT:?Set DEPLOY_SERVICE_ACCOUNT}"
 GCP_REGION="${GCP_REGION:-us-central1}"
 gcloud services enable firestore.googleapis.com cloudscheduler.googleapis.com \
+  gmail.googleapis.com secretmanager.googleapis.com \
   --project="${GCP_PROJECT_ID}"
 if ! gcloud firestore databases describe --database='(default)' \
   --project="${GCP_PROJECT_ID}" >/dev/null 2>&1; then

@@ -34,11 +34,8 @@ jobs:
       CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE || 'iam-agent' }}
       GOOGLE_CLOUD_LOCATION: ${{ vars.GOOGLE_CLOUD_LOCATION || 'us-central1' }}
       REPORTS_GCS_BUCKET: ${{ vars.REPORTS_GCS_BUCKET }}
-      AUTOMATION_SMTP_HOST: ${{ vars.AUTOMATION_SMTP_HOST }}
-      AUTOMATION_SMTP_PORT: ${{ vars.AUTOMATION_SMTP_PORT || '587' }}
-      AUTOMATION_SMTP_USERNAME: ${{ vars.AUTOMATION_SMTP_USERNAME }}
-      AUTOMATION_EMAIL_FROM: ${{ vars.AUTOMATION_EMAIL_FROM }}
-      AUTOMATION_SMTP_PASSWORD_SECRET: ${{ vars.AUTOMATION_SMTP_PASSWORD_SECRET }}
+      GMAIL_OAUTH_CLIENT_SECRET_SECRET: ${{ vars.GMAIL_OAUTH_CLIENT_SECRET_SECRET }}
+      GMAIL_TOKEN_ENCRYPTION_KEY_SECRET: ${{ vars.GMAIL_TOKEN_ENCRYPTION_KEY_SECRET }}
       GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
       BIGQUERY_PROJECT: ${{ vars.BIGQUERY_PROJECT }}
       BIGQUERY_DATASET: ${{ vars.BIGQUERY_DATASET }}
@@ -172,19 +169,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mail_args=()
-          if [[ -n "${AUTOMATION_SMTP_HOST}" ]]; then
-            for name in AUTOMATION_SMTP_USERNAME AUTOMATION_EMAIL_FROM AUTOMATION_SMTP_PASSWORD_SECRET; do
-              if [[ -z "${!name}" ]]; then
-                echo "::error::${name} is required for automatic report email."
+          mail_args=("--remove-secrets=AUTOMATION_SMTP_PASSWORD")
+          if [[ -n "${GMAIL_OAUTH_CLIENT_SECRET_SECRET}" || -n "${GMAIL_TOKEN_ENCRYPTION_KEY_SECRET}" ]]; then
+            for name in GMAIL_OAUTH_CLIENT_SECRET_SECRET GMAIL_TOKEN_ENCRYPTION_KEY_SECRET; do
+              if [[ ! "${!name}" =~ ^[A-Za-z0-9_-]+:[0-9]+$ ]]; then
+                echo "::error::${name} must be secret-name:numeric-version. Configure both Gmail secrets."
                 exit 1
               fi
             done
-            if [[ ! "${AUTOMATION_SMTP_PASSWORD_SECRET}" =~ ^[A-Za-z0-9_-]+:[0-9]+$ ]]; then
-              echo "::error::AUTOMATION_SMTP_PASSWORD_SECRET must be secret-name:version (numeric version)."
-              exit 1
-            fi
-            mail_args+=("--update-secrets=AUTOMATION_SMTP_PASSWORD=${AUTOMATION_SMTP_PASSWORD_SECRET}")
+            mail_args+=("--update-secrets=GMAIL_OAUTH_CLIENT_SECRET=${GMAIL_OAUTH_CLIENT_SECRET_SECRET},GMAIL_TOKEN_ENCRYPTION_KEY=${GMAIL_TOKEN_ENCRYPTION_KEY_SECRET}")
           fi
           gcloud run deploy "${CLOUD_RUN_SERVICE}" \
             --source=. \
@@ -200,7 +193,7 @@ jobs:
             --min=0 \
             --max=1 \
             --no-allow-unauthenticated \
-            --set-env-vars="^|^GOOGLE_CLOUD_PROJECT=${GCP_PROJECT_ID}|GOOGLE_CLOUD_LOCATION=${GOOGLE_CLOUD_LOCATION}|GEMINI_MODEL=${GEMINI_MODEL}|BIGQUERY_PROJECT=${BIGQUERY_PROJECT}|BIGQUERY_DATASET=${BIGQUERY_DATASET}|QUERY_MAX_ROWS=${QUERY_MAX_ROWS}|QUERY_MAX_BYTES_BILLED=${QUERY_MAX_BYTES_BILLED}|QUERY_MAX_STEPS=${QUERY_MAX_STEPS}|VERIFY_GOOGLE_CHAT_TOKEN=true|GOOGLE_CHAT_AUDIENCE=https://pending.invalid/google-chat/events|ENABLE_WEB_UI=true|WEB_GOOGLE_CLIENT_ID=${WEB_GOOGLE_CLIENT_ID}|WEB_ANALYST_PRINCIPALS=${WEB_ANALYST_PRINCIPALS}|CHAT_ANALYST_PRINCIPALS=${CHAT_ANALYST_PRINCIPALS}|QUERY_DEFAULT_SCOPE=${QUERY_DEFAULT_SCOPE}|WORKSPACE_PERSISTENCE_ENABLED=true|FIRESTORE_CONVERSATIONS_ENABLED=true|REPORTS_GCS_BUCKET=${REPORTS_GCS_BUCKET}|AUTOMATION_SMTP_HOST=${AUTOMATION_SMTP_HOST}|AUTOMATION_SMTP_PORT=${AUTOMATION_SMTP_PORT}|AUTOMATION_SMTP_USERNAME=${AUTOMATION_SMTP_USERNAME}|AUTOMATION_EMAIL_FROM=${AUTOMATION_EMAIL_FROM}" \
+            --set-env-vars="^|^GOOGLE_CLOUD_PROJECT=${GCP_PROJECT_ID}|GOOGLE_CLOUD_LOCATION=${GOOGLE_CLOUD_LOCATION}|GEMINI_MODEL=${GEMINI_MODEL}|BIGQUERY_PROJECT=${BIGQUERY_PROJECT}|BIGQUERY_DATASET=${BIGQUERY_DATASET}|QUERY_MAX_ROWS=${QUERY_MAX_ROWS}|QUERY_MAX_BYTES_BILLED=${QUERY_MAX_BYTES_BILLED}|QUERY_MAX_STEPS=${QUERY_MAX_STEPS}|VERIFY_GOOGLE_CHAT_TOKEN=true|GOOGLE_CHAT_AUDIENCE=https://pending.invalid/google-chat/events|ENABLE_WEB_UI=true|WEB_GOOGLE_CLIENT_ID=${WEB_GOOGLE_CLIENT_ID}|WEB_ANALYST_PRINCIPALS=${WEB_ANALYST_PRINCIPALS}|CHAT_ANALYST_PRINCIPALS=${CHAT_ANALYST_PRINCIPALS}|QUERY_DEFAULT_SCOPE=${QUERY_DEFAULT_SCOPE}|WORKSPACE_PERSISTENCE_ENABLED=true|FIRESTORE_CONVERSATIONS_ENABLED=true|REPORTS_GCS_BUCKET=${REPORTS_GCS_BUCKET}" \
             "${mail_args[@]}" \
             --quiet
 
@@ -218,7 +211,7 @@ jobs:
           gcloud run services update "${CLOUD_RUN_SERVICE}" \
             --project="${GCP_PROJECT_ID}" \
             --region="${GCP_REGION}" \
-            --update-env-vars="GOOGLE_CHAT_AUDIENCE=${service_url}/google-chat/events" \
+            --update-env-vars="GOOGLE_CHAT_AUDIENCE=${service_url}/google-chat/events,GMAIL_OAUTH_REDIRECT_URI=${service_url}/web/gmail/callback" \
             --no-invoker-iam-check \
             --quiet
 

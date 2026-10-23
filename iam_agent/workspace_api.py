@@ -4,13 +4,16 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import secrets
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Literal
+from urllib.parse import urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from iam_agent.authorization import AuthorizationError
@@ -223,8 +226,8 @@ async def run_automation(runtime, owner, item_id, *, scheduled=False):
                                     {**result, "automation_id": item_id})
             try:
                 mailer = getattr(runtime, "automation_mailer", None)
-                if not mailer or not mailer.configured:
-                    raise AutomationMailError("Automatic email is not configured on the server.")
+                if not mailer or not await mailer.ready(owner):
+                    raise AutomationMailError("Connect Gmail for automatic sending in Automations.")
                 receipt = await mailer.send(
                     owner=owner, recipients=item["recipients"],
                     subject=template["subject"] if template else item["name"],
@@ -289,18 +292,82 @@ def workspace_router(get_runtime, verify_identity):
 
     @router.get("/web/workspace")
     async def status(authorization: str | None = Header(default=None)):
-        runtime, _ = await access(authorization)
-        return {"persistent": runtime.workspace.persistent,
+        runtime, owner = await access(authorization)
+        connection = runtime.gmail_connection
+        gmail = await connection.status(owner) if connection else {
+            "configured": False, "connected": False, "email": "",
+        }
+        return {"gmail": gmail, "persistent": runtime.workspace.persistent,
                 "scheduler_enabled": bool(
                     runtime.settings.automation_scheduler_audience
                     and runtime.settings.automation_scheduler_service_account
                 ),
                 "delivery": "in-app",
-                "automatic_email_available": bool(
-                    runtime.automation_mailer and runtime.automation_mailer.configured
-                ),
-                "automatic_email_sender": runtime.settings.automation_email_from,
+                "automatic_email_available": gmail["connected"],
+                "automatic_email_sender": gmail["email"],
                 "durable_reports": bool(runtime.settings.reports_gcs_bucket)}
+
+    @router.post("/web/gmail/connect")
+    async def connect_gmail(authorization: str | None = Header(default=None)):
+        runtime, owner = await access(authorization)
+        if not runtime.gmail_connection:
+            raise HTTPException(503, "Gmail connection is not configured on the server.")
+        try:
+            state, url = await runtime.gmail_connection.begin(owner)
+        except EmailError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+        response = JSONResponse({"authorization_url": url}, headers={"Cache-Control": "no-store"})
+        response.set_cookie("__Host-gmail-oauth", state, max_age=600, secure=True,
+                            httponly=True, samesite="lax", path="/")
+        return response
+
+    @router.get("/web/gmail/callback")
+    async def gmail_callback(request: Request, state: str = "", code: str = "", error: str = ""):
+        runtime = get_runtime()
+        cookie = request.cookies.get("__Host-gmail-oauth", "")
+        connected = False
+        notice = "Gmail connection was not completed. Return to the app and try again."
+        try:
+            if not state or not cookie or not secrets.compare_digest(state, cookie):
+                raise EmailError("Gmail connection could not be verified. Start again in the app.")
+            if error or not code or not runtime.gmail_connection:
+                raise EmailError("Gmail permission was not granted. You can reconnect in the app.")
+            pending = await asyncio.to_thread(runtime.workspace.get, "gmail_oauth_states",
+                                              "oauth", state)
+            if not pending:
+                raise EmailError("Gmail connection expired. Start again from the app.")
+            runtime.authorization.require_query(pending["principal"])
+            await runtime.gmail_connection.complete(state, code)
+            connected = True
+            notice = "Gmail connected. You can close this window and return to the app."
+        except (EmailError, AuthorizationError) as exc:
+            notice = str(exc) if isinstance(exc, EmailError) else "App access is no longer allowed."
+        except Exception:
+            # Never log codes, refresh tokens, or provider responses.
+            notice = "Gmail connection failed. Return to the app and reconnect."
+        import html
+        uri = urlsplit(runtime.settings.gmail_oauth_redirect_uri)
+        origin = json.dumps(f"{uri.scheme}://{uri.netloc}")
+        data = json.dumps({"type": "iam-gmail-connected", "connected": connected,
+                           "message": notice}).replace("<", "\\u003c")
+        nonce = secrets.token_urlsafe(24)
+        body = (f"<!doctype html><title>Gmail connection</title><p>{html.escape(notice)}</p>"
+                f'<script nonce="{nonce}">if(window.opener){{'
+                f"window.opener.postMessage({data}, {origin});window.close();}}</script>")
+        response = HTMLResponse(body, headers={
+            "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+            "Content-Security-Policy": f"default-src 'none'; script-src 'nonce-{nonce}'",
+        })
+        response.delete_cookie("__Host-gmail-oauth", secure=True, httponly=True,
+                               samesite="lax", path="/")
+        return response
+
+    @router.delete("/web/gmail/connection")
+    async def disconnect_gmail(authorization: str | None = Header(default=None)):
+        runtime, owner = await access(authorization)
+        if not runtime.gmail_connection:
+            raise HTTPException(503, "Gmail connection is not configured.")
+        return await runtime.gmail_connection.disconnect(owner)
 
     @router.get("/web/conversations")
     async def conversations(authorization: str | None = Header(default=None)):
@@ -423,12 +490,12 @@ def workspace_router(get_runtime, verify_identity):
         items = await asyncio.to_thread(runtime.workspace.list, "automations", owner)
         return {"automations": [public(i) for i in items]}
 
-    def check_delivery(runtime, request):
+    async def check_delivery(runtime, request, owner):
         if request.send_email and request.enabled and not (
-            runtime.automation_mailer and runtime.automation_mailer.configured
+            runtime.automation_mailer and await runtime.automation_mailer.ready(owner)
         ):
-            raise HTTPException(503, "Automatic email needs a configured server mail sender. "
-                                "You can save this automation with email off.")
+            raise HTTPException(409, "Connect your signed-in Gmail for automatic sending first. "
+                                "You can also save with email off.")
 
     @router.post("/web/automations", status_code=201)
     async def create_automation(request: AutomationInput,
@@ -437,7 +504,7 @@ def workspace_router(get_runtime, verify_identity):
         items = await asyncio.to_thread(runtime.workspace.list, "automations", owner)
         if len(items) >= 20:
             raise HTTPException(409, "Limit reached: 20 automations per account")
-        check_delivery(runtime, request)
+        await check_delivery(runtime, request, owner)
         spec = request.model_dump()
         if request.send_email:
             spec["email_authorized_at"] = time.time()
@@ -453,7 +520,7 @@ def workspace_router(get_runtime, verify_identity):
                               authorization: str | None = Header(default=None)):
         runtime, owner = await access(authorization)
         await existing(runtime.workspace, "automations", owner, item_id)
-        check_delivery(runtime, request)
+        await check_delivery(runtime, request, owner)
         spec = request.model_dump()
         if request.send_email:
             spec["email_authorized_at"] = time.time()

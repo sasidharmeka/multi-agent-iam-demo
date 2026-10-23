@@ -32,6 +32,7 @@ from iam_agent.durable_reports import DurableReportStore
 from iam_agent.email_service import EmailError, EmailService
 from iam_agent.firestore_conversation import FirestoreConversationStore
 from iam_agent.gemini import GeminiClient
+from iam_agent.gmail_connection import GmailConnection
 from iam_agent.mcp_client import IAMEvidenceMCPClient
 from iam_agent.orchestrator import IAMOrchestrator
 from iam_agent.planner import QuestionPlanner
@@ -61,6 +62,7 @@ class Container:
     authorization: AuthorizationService | None = None
     workspace: WorkspaceStore | None = None
     automation_mailer: AutomationMailer | None = None
+    gmail_connection: GmailConnection | None = None
 
 
 class WebMessageRequest(BaseModel):
@@ -154,6 +156,10 @@ def build_container(settings: Settings | None = None) -> Container:
         report_service=report_service,
         actions=actions,
     )
+    workspace = WorkspaceStore(
+        settings.google_cloud_project, persistent=settings.workspace_persistence_enabled,
+    )
+    gmail_connection = GmailConnection(settings, workspace)
     return Container(
         settings=settings,
         gemini=gemini,
@@ -163,11 +169,10 @@ def build_container(settings: Settings | None = None) -> Container:
         chat=GoogleChatHandler(orchestrator),
         report_store=report_store,
         email_service=email_service,
-        automation_mailer=AutomationMailer(settings, report_store),
+        automation_mailer=AutomationMailer(gmail_connection, report_store),
+        gmail_connection=gmail_connection,
         authorization=authorization,
-        workspace=WorkspaceStore(
-            settings.google_cloud_project, persistent=settings.workspace_persistence_enabled,
-        ),
+        workspace=workspace,
     )
 
 
