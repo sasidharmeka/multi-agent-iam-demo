@@ -486,9 +486,9 @@ The dark workspace saves full visible question/answer exchanges in Firestore sep
 from the bounded model context. New Chat creates an independent conversation; the left
 sidebar reopens existing conversations and supports renaming. The history endpoint pages
 through 50 exchanges at a time. Conversations previously cleared while using the old
-in-memory UI cannot be reconstructed after a server restart. Old downloadable artifacts
-and editable email sessions remain process-local: stored transcripts retain report links
-and draft text, but expired artifacts must be regenerated and emails previewed again.
+in-memory UI cannot be reconstructed after a server restart. Report files use private Cloud Storage when `REPORTS_GCS_BUCKET` is configured; new
+deployments require it so automation downloads survive restarts. Editable Gmail sessions
+remain process-local; saved drafts must be previewed again before a reviewed send.
 
 Before the first deployment of this feature, run the following in Cloud Shell **as a
 project administrator**, from a checkout of this repository:
@@ -498,6 +498,7 @@ export GCP_PROJECT_ID=rapid-stage-506406-t4
 export GCP_REGION=us-central1
 export RUNTIME_SERVICE_ACCOUNT="iam-agent-runtime@${GCP_PROJECT_ID}.iam.gserviceaccount.com"
 export DEPLOY_SERVICE_ACCOUNT="iam-agent-deploy@${GCP_PROJECT_ID}.iam.gserviceaccount.com"
+export REPORTS_GCS_BUCKET="${GCP_PROJECT_ID}-iam-reports"
 bash scripts/setup_workspace.sh
 ```
 
@@ -506,6 +507,8 @@ setup enables Firestore and Cloud Scheduler, creates the default native Firestor
 only when absent, gives the runtime Firestore read/write access, and gives the deployer
 scheduler-management and runtime-service-account attachment permissions. It does not remove
 or overwrite existing data. The database location is set only when first created.
+
+Set the same `REPORTS_GCS_BUCKET` in your GitHub Environment variables.
 
 Then run **Actions → Deploy read-only IAM agent → Run workflow → dev (or prod)**.
 The deployment workflow enables `WORKSPACE_PERSISTENCE_ENABLED` and
@@ -518,15 +521,19 @@ Never use a browser token, a static shared secret, or an unauthenticated timer.
 In **Automations**, create a named analysis with an hourly, daily, or weekly schedule and
 an IANA time zone. Use **Run now** to test immediately, **Run history** to read saved results,
 and **Open result chat** to continue the analysis. Edit, pause/resume, and archive are supported.
-A paused automation can still be tested with Run Now. Results are delivered in-app only;
-there is no automatic email send or stored Gmail access token. Existing email review/send
-continues unchanged. Scheduled runs have no conversation-action tools and cannot send mail.
+A paused automation can still be tested with Run Now. The app selects a suitable report format by default;
+explicit format requests or form selections override automatic selection. Files are downloadable from run history.
+Automatic email is opt-in and uses an authenticated server SMTP account configured via
+Secret Manager; see [automation delivery setup](README.md#automation-reports-and-automatic-email).
+It also applies to Run Now. Existing reviewed Gmail sending remains available. No Gmail
+access token is stored. Model action tools stay disabled during scheduled analysis; only
+the explicitly saved delivery configuration authorizes the server-side send.
 
 Operational behavior:
 
 - Up to 20 active/unarchived definitions per account; the dispatcher claims up to five due
   tasks each minute. A Firestore transaction and 10-minute lease prevent overlapping runs.
-- Each analysis has a 210-second deadline. Schedules advance when claimed. Failed or interrupted
+- Each analysis has a 195-second deadline. Schedules advance when claimed. Failed or interrupted
   occurrences are not automatically replayed; later scheduled occurrences continue. Use Run Now
   after a failure. This avoids duplicated expensive analyses from dispatcher retries.
 - Daily/weekly schedules use the configured zone; nonexistent DST local times are skipped.

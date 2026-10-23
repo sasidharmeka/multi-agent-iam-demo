@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import time
 from datetime import UTC, datetime
-from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,7 +13,7 @@ from iam_agent.authentication import WebAuthenticationError, verify_scheduler_to
 from iam_agent.authorization import AuthorizationService, PrincipalGrant
 from iam_agent.config import Settings
 from iam_agent.models import UserRole
-from iam_agent.reporting import ReportStore
+from iam_agent.reporting import ReportService, ReportStore
 from iam_agent.workspace import WorkspaceStore
 from iam_agent.workspace_api import AutomationInput, next_occurrence, run_automation
 
@@ -33,14 +32,22 @@ class Analyst:
     def __init__(self):
         self.calls = []
         self.fail = False
+        self.report_service = ReportService(ReportStore())
 
     async def answer(self, **kwargs):
         self.calls.append(kwargs)
         if self.fail:
             raise RuntimeError("Simulated dependency failure")
-        return SimpleNamespace(answer=SimpleNamespace(
-            answer="Risk analysis result", key_findings=[], sources=[], caveats=[],
-        ))
+        from test_reporting import sample_result
+        result = sample_result()
+        result.answer.answer = "Risk analysis result"
+        result.answer.key_findings = []
+        result.answer.sources = []
+        result.answer.caveats = []
+        result.reports, _ = await self.report_service.create_reports(
+            owner=kwargs["actor"].principal, result=result, formats=kwargs["report_formats"],
+        )
+        return result
 
 
 class Chat:
@@ -53,9 +60,11 @@ class Chat:
 
 @pytest.fixture
 def runtime():
+    chat = Chat()
     return Container(
         settings=Settings(_env_file=None), gemini=FakeGemini(), verifier=FakeChatVerifier(),
-        web_verifier=Identity(), mcp_client=FakeMCP(), chat=Chat(), report_store=ReportStore(),
+        web_verifier=Identity(), mcp_client=FakeMCP(), chat=chat,
+        report_store=chat.orchestrator.report_service.store,
         workspace=WorkspaceStore(), authorization=AuthorizationService([
             PrincipalGrant(principal=owner, role=UserRole.ANALYST, scope="/company")
             for owner in (OWNER, OTHER)
