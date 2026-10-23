@@ -19,6 +19,7 @@ from iam_agent.chat import _render
 from iam_agent.email_service import EmailError, validate_recipient
 from iam_agent.errors import WorkflowError
 from iam_agent.models import ChatActor, EmailContent, ReportDescriptor, ReportFormat
+from iam_agent.reporting import requested_report_formats
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +58,7 @@ class AutomationInput(BaseModel):
     send_email: bool = False
     recipients: list[str] = Field(default_factory=list, max_length=10)
     report_formats: list[ReportFormat] = Field(
-        default_factory=lambda: [ReportFormat.PDF], min_length=1, max_length=5,
+        default_factory=list, max_length=5,
     )
 
     @field_validator("recipients")
@@ -74,7 +75,7 @@ class AutomationInput(BaseModel):
             raise ValueError("Automatic email delivery requires at least one recipient.")
         # Preserve formats on older draft-based automations when edited by older clients.
         if "report_formats" not in self.model_fields_set and self.email_template:
-            self.report_formats = self.email_template.formats or [ReportFormat.PDF]
+            self.report_formats = self.email_template.formats
         self.report_formats = list(dict.fromkeys(self.report_formats))
         return self
 
@@ -97,6 +98,15 @@ class AutomationInput(BaseModel):
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise ValueError("Use an IANA time zone such as Asia/Kolkata") from exc
         return value
+
+
+def suitable_report_formats(answer) -> list[ReportFormat]:
+    """Choose from the actual result: tables for analysis, documents for narrative."""
+    if answer.evidence and any(step.rows for step in answer.evidence.results):
+        return [ReportFormat.EXCEL]
+    if len(answer.answer.answer) > 6000:
+        return [ReportFormat.WORD]
+    return [ReportFormat.PDF]
 
 
 def next_occurrence(spec: dict, now: float) -> float:
@@ -136,8 +146,10 @@ async def run_automation(runtime, owner, item_id, *, scheduled=False):
         # Model actions remain disabled. Only the saved, explicit delivery setting can send.
         # The owner's current grants are rechecked by the orchestrator on every run.
         template = item.get("email_template")
+        # Explicit form selection wins; otherwise honor a format in the saved question.
         formats = [ReportFormat(f) for f in (
-            item.get("report_formats") or (template or {}).get("formats") or ["pdf"]
+            item.get("report_formats") or (template or {}).get("formats")
+            or requested_report_formats(item["prompt"])
         )]
         answer = await asyncio.wait_for(runtime.chat.orchestrator.answer(
             actor=ChatActor(principal=owner), question=item["prompt"],
@@ -145,6 +157,12 @@ async def run_automation(runtime, owner, item_id, *, scheduled=False):
             allow_actions=False,
             report_formats=formats,
         ), timeout=195)
+        if not formats:
+            formats = suitable_report_formats(answer)
+            answer.reports, _ = await runtime.chat.orchestrator.report_service.create_reports(
+                owner=owner, result=answer, formats=formats,
+            )
+        result["report_formats"] = [f.value for f in formats]
         payload = {"text": _render(answer, suggestions=False),
                    "reports": [r.model_dump(mode="json") for r in answer.reports]}
         result["reports"] = payload["reports"]
