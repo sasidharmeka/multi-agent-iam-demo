@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +38,11 @@ class Settings(BaseSettings):
 
     reports_gcs_bucket: str = ""
     workspace_persistence_enabled: bool = False
+    automation_smtp_host: str = ""
+    automation_smtp_port: int = Field(default=587, ge=1, le=65535)
+    automation_smtp_username: str = ""
+    automation_smtp_password: SecretStr = SecretStr("")
+    automation_email_from: str = ""
     automation_scheduler_audience: str = ""
     automation_scheduler_service_account: str = ""
     firestore_conversations_enabled: bool = False
