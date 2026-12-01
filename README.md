@@ -29,7 +29,7 @@ The diagram illustrates authenticated requests, agent orchestration, Gemini plan
 
 ## 3. Complete End-to-End Architecture
 
-![IAM Insights End-to-End System Architecture](iam-insights-end-to-end.png)
+![IAM Insights End-to-End System Architecture](iam-insights-end-to-end1.png)
 
 The full system combines:
 
